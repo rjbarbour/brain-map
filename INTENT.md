@@ -2,48 +2,49 @@
 
 ## 1. Objective
 
-Provide an offline-first, native iOS (SwiftUI + RealityKit) interactive 3D human neuroanatomy explorer grounded strictly in verified open anatomical and neuroimaging datasets—bridging macroscopic cortical/forebrain anatomy, 3D cranial nerve trajectories (CN I–XII), and standalone internal 3D brainstem nuclei (midbrain, pons, and medulla) in a single navigable, sliceable scene.
+Provide an offline-first, native iOS (SwiftUI + RealityKit) interactive 3D human neuroanatomy explorer grounded strictly in verified open neuroimaging data—bridging macroscopic & deep forebrain/limbic anatomy and standalone internal 3D brainstem nuclei (midbrain, pons, and medulla, including CN III–XII nuclear origins) in a single MNI152-native, sliceable scene.
 
 ## 2. Desired outcomes
 
-- Interactive 3D exploration across three anatomical tiers: macroscopic & deep forebrain/limbic structures, cranial nerves I–XII, and standalone internal 3D brainstem nuclei.
-- Continuous 3-axis clipping planes (sagittal, coronal, axial) over clean watertight meshes in a coherent stereotactic reference frame (MNI152 preferred), with optional co-registered MRI slice textures.
-- Fully offline on-device rendering at smooth mobile frame rates using named RealityKit `.usdz` assets and a structured anatomical metadata manifest (canonical naming, side, hierarchy, and source provenance).
-- Clear, enforceable licensing separation between a personal TestFlight/sideload build and an App Store-publishable distribution.
+- Interactive 3D exploration across macroscopic & deep forebrain/limbic structures and standalone internal 3D brainstem nuclei (including CN nuclear origins and short brainstem roots; full peripheral CN I–XII trajectories are out of scope).
+- Continuous 3-axis clipping planes (sagittal, coronal, axial) over clean watertight meshes in a single stereotactic reference frame (MNI152), with optional 1:1 co-registered MRI slice textures.
+- Fully offline on-device rendering at smooth mobile frame rates using named RealityKit `.usdz` assets and a structured anatomical metadata manifest (canonical naming, side, hierarchy, MNI centroid, and source provenance).
+- Pure Public Domain / permissive licensing (**CC0 1.0** via NextBrain `3dAtlas`) for App Store distribution, with explicit isolation if non-commercial atlases (e.g., Brainstem Navigator v1.0) are ever added to personal TestFlight builds.
 
 ## 3. Health metrics
 
-- **Anatomical provenance:** Every bundled mesh maps to a documented open source dataset and explicit license; no fabricated or unverified geometry.
-- **License hygiene:** Zero non-commercial (NC) or non-redistributable assets enter any App Store-targeted build pipeline.
+- **Anatomical provenance:** Every bundled mesh maps to a documented open neuroimaging dataset and explicit license; no fabricated or unverified geometry.
+- **Coordinate integrity:** Single MNI152 volumetric reference frame with zero cross-space mesh-to-MRI registration drift.
+- **License hygiene:** Zero non-commercial (NC), ShareAlike-tainted, or non-redistributable assets enter any App Store-targeted build pipeline.
 - **Mobile viability:** Decimated `.usdz` bundles remain within offline iOS storage and real-time RealityKit triangle/memory budgets.
 - **Repository hygiene:** Raw external binary datasets (`.nii.gz`, `.blend`, `.glb`, `.obj`, `.usdz`) stay outside version control; geometry builds remain reproducible from pinned upstream manifests.
 
 ## 4. Strategic context
 
-`brain-map` is a personal neuroanatomy learning and reference project built for iOS. Current dataset discovery and licensing analysis live in [`docs/DATA_RESEARCH.md`](docs/DATA_RESEARCH.md). Because no single open dataset spans all three anatomical tiers, the project composes an MNI152 volumetric backbone (for forebrain, deep subcortex, internal brainstem nuclei, and MRI slicing) with registered 3D cranial nerve meshes.
+`brain-map` is a personal neuroanatomy learning and reference project built for iOS. Current dataset discovery, sample slice verification, and licensing analysis live in [`docs/DATA_RESEARCH.md`](docs/DATA_RESEARCH.md). Dropping full peripheral CN trajectories allows the entire App Store–publishable stack to run from a single MNI152-native **CC0** dataset (**NextBrain `3dAtlas`**).
 
 ## 5. Constraints
 
 ### 5.1 Steering constraints
 
-- Prefer MNI152-native CC0 / CC BY 4.0 datasets (e.g., NextBrain `3dAtlas` + Univ. of Dundee CAHID CNs) over ShareAlike or bespoke-space stacks where anatomical fidelity is equivalent, to keep licensing simple and MRI slicing exact.
+- Keep the App Store build strictly **CC0 1.0 Public Domain** (NextBrain `3dAtlas` + CC0 MNI152 MRI slices) rather than introducing ShareAlike (`CC BY-SA`) dependencies or cross-space mesh warps.
 - Prefer reproducible headless asset generation (Python + OpenUSD / Blender CLI) over manual 3D editing so upstream atlas updates can be rebuilt cleanly.
-- Clearly surface registration accuracy caveats (educational vs. clinical/stereotactic precision) wherever cross-space landmark registration is used.
+- If CN surface exit markers beyond NextBrain's built-in optic/III/IV/VII stubs are needed later, prefer lightweight MNI152 coordinate pins over external bespoke-space nerve meshes.
 
 ### 5.2 Hard constraints
 
-- **Educational scope only:** Not a medical device; never present registered or atlas-averaged anatomy as suitable for clinical diagnosis or surgical planning.
-- **Redistribution compliance:** Datasets restricted to non-commercial or internal research use (e.g., Brainstem Navigator, Duke CIVM, SUIT, Julich-Brain, Z-Anatomy NC sub-assets) must never be bundled in an App Store build.
-- **Attribution & ShareAlike integrity:** Preserve required upstream attributions per structure; if CC BY-SA 4.0 meshes (e.g., Z-Anatomy / BodyParts3D) are included, keep derived 3D assets cleanly separated from proprietary app code and publish derived assets under CC BY-SA 4.0.
+- **Educational scope only:** Not a medical device; never present atlas-averaged or ex-vivo histological anatomy as suitable for clinical diagnosis or surgical planning.
+- **Redistribution compliance:** Datasets restricted to non-commercial or internal research use (e.g., Brainstem Navigator, Duke CIVM, SUIT, Julich-Brain) must never be bundled in an App Store build.
+- **Attribution & template clearance:** Retain clear scientific citations; for App Store MRI slice textures, use a CC0 MNI152-aligned MRI volume rather than redistributing legacy copyrighted MNI/BIC template binaries without permission.
 - **Offline-first execution:** Core 3D inspection, search, layer toggling, and 3-axis slicing must work without network access.
 
 ## 6. Decision autonomy
 
-- **May decide:** Research methodology, coordinate-registration techniques, mesh smoothing/decimation parameters, USD scene hierarchy naming, and iOS UI/rendering architecture choices that preserve the constraints above.
-- **Must escalate:** Switching between Option A (personal-only TestFlight) and Option B (App Store publishable) licensing profiles, adopting any CC BY-SA 4.0 ShareAlike dependency for public distribution, committing large binary assets, or expanding scope beyond educational neuroanatomy.
+- **May decide:** Volumetric resampling/mirroring strategies, midline fusion for unpaired nuclei, mesh smoothing/decimation parameters, USD scene hierarchy naming, and iOS UI/rendering architecture choices that preserve the constraints above.
+- **Must escalate:** Re-introducing full peripheral CN I–XII trajectories or any non-CC0 / ShareAlike (`CC BY-SA`) dependency, switching between Option A (personal-only TestFlight) and Option B (App Store publishable) licensing profiles, committing large binary assets, or expanding scope beyond educational neuroanatomy.
 
 ## 7. Stop rules
 
 - **Halt:** Any discovery that an upstream dataset selected for App Store distribution carries an undisclosed NonCommercial, NoDerivatives, or no-redistribution restriction.
-- **Escalate:** When choosing between higher anatomical coverage under ShareAlike (Z-Anatomy) vs. attribution-only licensing (CC0 + CC BY 4.0), or when registration error at brainstem CN exit zones exceeds educational fidelity.
+- **Escalate:** If bilateral mirroring or midline fusion of NextBrain hemispheres produces anatomical artifacts that require a second dataset, or if scope expands back to peripheral cranial nerve trajectories.
 - **Complete:** Not applicable for ongoing exploration; individual milestones complete when verified assets, provenance manifests, and native iOS rendering/slicing meet their acceptance criteria.

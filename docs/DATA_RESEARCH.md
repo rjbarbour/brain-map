@@ -6,9 +6,11 @@
 
 ## Executive Summary
 
-**No single open dataset satisfies all three anatomical tiers.** Every MNI152 neuroimaging atlas lacks complete 3D Cranial Nerve (CN I–XII) trajectories, while anatomical 3D mesh sets (Z-Anatomy / BodyParts3D) cover CN I–XII and gross forebrain in bespoke non-MNI space but omit almost all internal brainstem nuclei.
+**Updated Scope Decision:** Full peripheral Cranial Nerve (CN I–XII) trajectories are **not required**—internal CN nuclei and brainstem exit roots/markers suffice.
 
-A **2-source stack** is therefore required. Crucially, **NextBrain** (*Nature* 2025; released under **CC0 1.0 Public Domain** on UCL RDR and OpenNeuro) closes what was historically the biggest App Store blocker: it provides **0.2 mm histological 3D segmentations in MNI152 space** covering both comprehensive forebrain/limbic anatomy and **79 internal brainstem structures** across midbrain, pons, and medulla (including nearly all CN III–XII nuclei, LC, DR, PAG, parabrachial, olivary, and reticular nuclei). Pairing **NextBrain (CC0)** with **CN I–XII surface meshes** from **Z-Anatomy (CC BY-SA 4.0)** or upstream **Univ. of Dundee CAHID (CC BY 4.0)** yields a legally publishable App Store stack.
+With full CN trajectories out of scope, **a single open dataset satisfies all remaining requirements**: **NextBrain** (*Nature* 2025; **CC0 1.0 Public Domain** on UCL RDR and OpenNeuro). NextBrain delivers **0.2 mm isotropic histological 3D segmentations in MNI152 space** covering both macroscopic/deep forebrain & limbic anatomy (333 ROIs/hemisphere) and **79 internal brainstem structures** across midbrain, pons, and medulla (including nearly all CN III–XII nuclei, LC, DR, PAG, parabrachial, olivary, SN, RN, VTA, and reticular nuclei).
+
+This collapses **Option B (App Store Publishable)** from a 2-source cross-space registration problem to a **single-source, CC0, MNI152-native pipeline**—eliminating Z-Anatomy (`CC BY-SA 4.0` ShareAlike), eliminating Blender-to-MNI registration error (~7 mm), and guaranteeing 1:1 alignment with 3-axis clipping planes and MRI slices.
 
 ---
 
@@ -33,37 +35,40 @@ A **2-source stack** is therefore required. Crucially, **NextBrain** (*Nature* 2
 ## 2. Recommended Data Stacks
 
 ### Option A — Personal-Only TestFlight / Sideload Build
-- **Primary Stack (MNI152-native, highest fidelity + MRI slicing):**
-  1. **NextBrain `3dAtlas` (CC0, MNI152 0.2 mm)** for whole-brain cortex, deep forebrain/limbic subnuclei, cerebellum, and 79 ex-vivo histological brainstem structures (including CN III–XII nuclei).
-  2. **Brainstem Navigator v1.0 (NITRC non-commercial, MNI152)** overlaid/cross-referenced for 7T in-vivo probabilistic arousal, autonomic, and medullary raphe nuclei (RMg, ROb, RPa, VSM, SubC, MPB/LPB) that complement NextBrain.
-  3. **Z-Anatomy CN I–XII meshes (CC BY-SA 4.0)** registered into MNI152 space via a brainstem-anchored affine + thin-plate-spline (TPS) transform, plus an MNI152 T1w MRI volume for continuous 3-axis slice textures.
-- **Fast Prototype Alternative (mesh-first, no MRI slices):** Start from [`itayinbarr/brainproject`](https://github.com/itayinbarr/brainproject) (Z-Anatomy + CIT168/Najdenovska/Neudorfer) and warp **Brainstem Navigator v1.0** into Z-Anatomy mesh space using brainstem landmarks.
+- **MNI152-Native Stack (zero cross-space registration):**
+  1. **NextBrain `3dAtlas` (CC0, MNI152 0.2 mm)** for whole-brain cortex, deep forebrain/limbic subnuclei, cerebellum, and 79 ex-vivo histological brainstem structures (including CN III–XII nuclei + optic/III/IV/VII root stubs).
+  2. **Brainstem Navigator v1.0 (NITRC non-commercial, MNI152)** overlaid natively in the same MNI152 frame for 7T in-vivo probabilistic arousal, autonomic, and medullary raphe nuclei (RMg, ROb, RPa, VSM, SubC, MPB/LPB) that complement NextBrain.
+  3. **MNI152 T1w/T2w MRI volume** for continuous 3-axis slice textures.
 
-### Option B — App Store Publishable Build (Legally Clean)
-- **Recommended 2-Source Stack (MNI152-native, cleanest licensing & slicing):**
-  1. **Tier 1 + Tier 3 + Slicing Backbone — NextBrain `3dAtlas.zip` (CC0 1.0 Public Domain):** Provides 333 ROIs/hemisphere in MNI152 space (mirrored bilaterally across the midline), covering cerebral cortex, hippocampus/amygdala/thalamus/hypothalamus/basal ganglia, cerebellum, ventricles, **and** standalone 3D midbrain, pontine, and medullary nuclei (CN III–XII nuclei, LC, DR, PAG, parabrachial, olivary, SN, RN, VTA, gracile/cuneate). Pair with a **CC0** MNI152-aligned T1w MRI volume (e.g., NextBrain CC0 ex vivo MRI or an OpenNeuro CC0 T1w scan normalized to MNI152) for slice textures.
-     - *Lighter MVP fallback for Tier 3:* **Allen 3D AHRAv2 (CC BY 4.0)** or **CerebrA (CC BY 4.0)** + **Harvard AAN v2.0 (CC0)** + **CIT168 (CC BY 4.0)** + **Levinson-Bari (CC BY 4.0)** — all natively in MNI152, smaller build footprint, but omits most CN motor/sensory and medullary nuclei.
-  2. **Tier 2 — Cranial Nerves I–XII:**
-     - **Preferred (avoids ShareAlike):** Source **University of Dundee CAHID "Cranial Nerves and Foramina" (CC BY 4.0)** directly and register into MNI152 space → keeps the entire App Store asset bundle **CC0 + CC BY 4.0** (attribution-only).
-     - **Fallback (pre-cleaned meshes):** Extract CN I–XII from **Z-Anatomy (CC BY-SA 4.0)** (excluding NC inner-ear/kidney assets), register into MNI152, and publish the derived `.usdz` asset pack under **CC BY-SA 4.0** with attribution while keeping SwiftUI/RealityKit app source code separate.
+### Option B — App Store Publishable Build (Legally Clean — Recommended)
+- **Single-Source MNI152-Native Stack (Pure CC0 1.0 Public Domain):**
+  1. **Primary Backbone (Forebrain + Limbic + Internal Brainstem Nuclei + Slicing) — NextBrain `3dAtlas.zip` (CC0 1.0 Public Domain):** Provides 333 ROIs/hemisphere in MNI152 space (mirrored bilaterally across the midline, merging unpaired midline structures such as PAG and dorsal raphe), covering cerebral cortex, hippocampus/amygdala/thalamus/hypothalamus/basal ganglia, cerebellum + dentate, lateral ventricles, **and** standalone 3D midbrain, pontine, and medullary nuclei (CN III–XII nuclei, LC, DR, PAG, parabrachial, olivary, SN, RN, VTA, gracile/cuneate) plus optic chiasm/tract and short exit roots for CN III, IV, and VII.
+  2. **Co-Registered MRI Slices (Optional):** Pair with a **CC0** MNI152-aligned MRI volume (e.g., NextBrain CC0 ex vivo MRI or an OpenNeuro CC0 T1w scan normalized to MNI152) in the identical mm bounding box.
+  3. **Optional CN Exit Markers:** Because full CN trajectories are not required, brainstem CN exit zones beyond III/IV/VII can be represented cleanly as lightweight MNI coordinate pins/labels rather than cross-registered external meshes.
+  - *Lighter MVP fallback:* **Allen 3D AHRAv2 (CC BY 4.0)** + **Harvard AAN v2.0 (CC0)** + **CIT168 (CC BY 4.0)** + **Levinson-Bari (CC BY 4.0)** — all MNI152-native and lighter to process, but omits most CN motor/sensory and medullary nuclei.
 
 ---
 
-## 3. Composability & Headless iOS `.usdz` Pipeline
+## 3. Composability, Sample Verification & Headless iOS `.usdz` Pipeline
 
-No coordinate-matched open pair covers both internal brainstem nuclei and CN I–XII; however, composing **MNI152 volumetric nuclei (NextBrain CC0)** with **Z-Anatomy / Dundee CN I–XII meshes** is tractable by fitting a **local brainstem-anchored affine + thin-plate-spline (TPS) transform** on shared anatomical landmarks (interpeduncular fossa/CN III exit, ventrolateral pons/CN V root, pontomedullary junction/CN VI–VIII, olive & pyramid/CN IX–XII, colliculi, red nucleus). Unlike a single global forebrain affine (~7 mm residual in `brainproject` due to BodyParts3D's 33% vertical compression), a brainstem-localized TPS anchors CN roots tightly to their nuclear exit zones at educational fidelity.
+Dropping full CN I–XII trajectories removes Z-Anatomy (`CC BY-SA 4.0`) and cross-space landmark warping completely. Every anatomical tier is extracted directly from one MNI152 volumetric grid with zero inter-atlas registration drift.
+
+**Verified Sample Slices (`UCL/NextBrain-Case-1`, Case `P57-16`, CC0, 0.1 mm in-plane):**
+- **Midbrain (`Block 16 / slice_08`):** Verified distinct pixel masks aligned across ex vivo MRI and LFB myelin histology for SNc (`352`), SNr (`310`), red nucleus (`385`), PAG (`465`), oculomotor nucleus CN III (`464`), Edinger-Westphal (`447`), oculomotor nerve root (`386`), dorsal raphe (`521`), VTA (`435`), cuneiform nucleus (`538`), and superior colliculus (`507`).
+- **Medulla Oblongata (`Block 34 / slice_11`):** Verified distinct pixel masks for hypoglossal nucleus CN XII (`724`), dorsal motor nucleus of vagus CN X (`725`), solitary nucleus NTS (`717`), nucleus ambiguus (`693`), inferior & medial vestibular nuclei (`703`, `694`), inferior olivary complex (`24`/`826`), cuneate & external cuneate nuclei (`755`, `726`), medullary reticular formation (`695`), and lateral reticular nucleus (`699`).
 
 **Cleanest Headless Pipeline → Named RealityKit `.usdz`:**
-1. **Volumetric Extraction (`nibabel` + `scikit-image`):** Resample NextBrain `3dAtlas` (0.2 mm → 0.4–0.5 mm isotropic), mirror single-hemisphere labels for bilateral symmetry where needed, and run `marching_cubes` per ROI ID mapped into MNI152 mm via the NIfTI affine.
-2. **Watertight Mesh Optimization (`trimesh` + `fast_simplification` / `pymeshlab`):** Apply Taubin smoothing, hole-filling/manifold repair (required for clean RealityKit 3-axis clipping shaders and solid cross-section caps), and quadric decimation targeting ~150k–300k total triangles across tiers for 60 fps on iPhone/iPad.
-3. **CN Alignment & USD Assembly (`scipy` + headless Blender `--background` or OpenUSD `pxr`):** Warp Tier 2 CN I–XII meshes into the exact MNI152 mm frame, organize a clean named scene hierarchy (`Cortex/`, `Subcortex/`, `BrainstemNuclei/`, `CranialNerves/`) with TA2/ROI IDs, assign lightweight PBR materials, and export offline `.usdz` bundles (optionally validated via `xcrun usdz_converter` / Reality Composer Pro) alongside a JSON `manifest` storing provenance, license, side, and centroids.
+1. **Volumetric Extraction (`nibabel` + `scikit-image`):** Resample NextBrain `3dAtlas` (0.2 mm → 0.4–0.5 mm isotropic), mirror single-hemisphere labels bilaterally across the MNI midline (merging midline unpaired nuclei cleanly), and run `marching_cubes` per ROI ID mapped to MNI152 mm via the NIfTI affine.
+2. **Watertight Mesh Optimization (`trimesh` + `fast_simplification` / `pymeshlab`):** Apply Taubin smoothing, hole-filling/manifold repair (required for clean RealityKit 3-axis clipping shaders and solid cross-section caps), and quadric decimation targeting ~150k–300k total triangles for 60 fps on iPhone/iPad.
+3. **Named USD Assembly (headless Blender `--background` or OpenUSD `pxr`):** Organize a clean named scene hierarchy (`Cortex/`, `Subcortex/`, `BrainstemNuclei/`, `BrainstemTracts/`) using canonical TA2/ROI IDs, assign lightweight PBR materials, and export offline `.usdz` bundles alongside a JSON `manifest` storing provenance, CC0 license, hemisphere side, and MNI centroids.
 4. **Co-Registered MRI Slice Volume (Optional):** Package an 8-bit 3D texture / slice stack from a CC0 MNI152-aligned MRI sharing the exact mm bounding box so RealityKit's sagittal/coronal/axial clipping planes align 1:1 with the 3D meshes.
 
 ---
 
-## 4. Genuine Gaps & Licensing Caveats
+## 4. Remaining Gaps & Practical Caveats
 
-1. **No MNI152-native 3D Cranial Nerve I–XII atlas exists under any open license.** Open diffusion MRI tractography atlases (e.g., SlicerDMRI) map at most 4–5 CN pairs as streamlines rather than closed surface geometry. Full CN I–XII meshes exist only in artist/dissection coordinate spaces (Z-Anatomy, Univ. of Dundee CAHID), making landmark registration mandatory and bounding root precision to educational—not surgical—accuracy.
-2. **No in-vivo population-probabilistic comprehensive brainstem nuclei atlas is App Store publishable.** Bianciardi's *Brainstem Navigator* (7T in vivo) explicitly prohibits redistribution outside the user's organization, and Duke CIVM (Adil 2021) is restricted. Under publishable licenses, **NextBrain (CC0)** fills the nuclear gap with histological precision but reflects ex vivo postmortem hemispheres ($n = 5$ donors, mirrored/averaged to MNI) rather than a large in-vivo population; **Harvard AAN v2.0 (CC0)** covers only 10 midbrain/pontine arousal nuclei and zero medullary or CN nuclei.
-3. **MNI152 Reference MRI Template Licensing:** While **NextBrain** and **Harvard AAN** label maps are CC0 and **Allen 3D** is CC BY 4.0, the canonical McGill BIC ICBM152 T1w template carries a legacy academic copyright notice. For App Store MRI slice textures, use a **CC0** T1w volume aligned to MNI152 rather than redistributing BIC template binaries without clearance.
-4. **Z-Anatomy Mixed-License Hygiene:** Although Z-Anatomy's repo license is CC BY-SA 4.0, its `License.txt` flags two non-brain sub-assets as NonCommercial (`Anatomy of the Inner Ear` CC BY-NC-SA 4.0; `Kidney` CC BY-NC 4.0). Any automated extraction script must whitelist only brain and cranial nerve collections and enforce per-structure license metadata.
+1. **Hemisphere Mirroring & Midline Merging:** NextBrain's probabilistic atlas is constructed from five single hemispheres; bilateral rendering requires mirroring across the MNI midline and explicitly fusing unpaired midline structures (PAG, dorsal raphe, pineal, interpeduncular nucleus) so they do not form a seam.
+2. **Ex Vivo Sample Demographics & In-Vivo Comparison:** No *in-vivo* population-probabilistic comprehensive brainstem atlas is App Store publishable (Bianciardi's *Brainstem Navigator* forbids redistribution; Duke CIVM is restricted). NextBrain (CC0) provides gold-standard histological delineation from $n = 5$ postmortem hemispheres, which is ideal for educational anatomy but is not a clinical/surgical standard.
+3. **3rd/4th Ventricle & CN Exit Stubs:** NextBrain explicitly segments lateral ventricles and short roots for optic, CN III, IV, and VII; if 3rd/4th ventricular CSF casts or CN V/VI/VIII–XII surface exit pins are desired later, they can be added natively in MNI152 space without reintroducing bespoke-space mesh warping.
+4. **MNI152 Reference MRI Template Licensing:** While NextBrain label maps and ex vivo MRIs are CC0, the canonical McGill BIC ICBM152 T1w template carries a legacy academic copyright notice. For App Store MRI slice textures, use a **CC0** MNI152-aligned T1w volume rather than redistributing BIC template binaries without clearance.
+
