@@ -16,7 +16,7 @@
             buildForAnalyzing = "YES">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "PENDING_XCODEGEN_APP_ID"
+               BlueprintIdentifier = "BCC0EF66CD05F5299A5AA4C6"
                BuildableName = "BrainMap.app"
                BlueprintName = "BrainMap"
                ReferencedContainer = "container:BrainMap.xcodeproj">
@@ -33,7 +33,7 @@
       <MacroExpansion>
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "PENDING_XCODEGEN_APP_ID"
+            BlueprintIdentifier = "BCC0EF66CD05F5299A5AA4C6"
             BuildableName = "BrainMap.app"
             BlueprintName = "BrainMap"
             ReferencedContainer = "container:BrainMap.xcodeproj">
@@ -45,7 +45,7 @@
             parallelizable = "NO">
             <BuildableReference
                BuildableIdentifier = "primary"
-               BlueprintIdentifier = "PENDING_XCODEGEN_TESTS_ID"
+               BlueprintIdentifier = "A75AA7A6AC4C9C07B07A109B"
                BuildableName = "BrainMapTests.xctest"
                BlueprintName = "BrainMapTests"
                ReferencedContainer = "container:BrainMap.xcodeproj">
@@ -69,7 +69,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "PENDING_XCODEGEN_APP_ID"
+            BlueprintIdentifier = "BCC0EF66CD05F5299A5AA4C6"
             BuildableName = "BrainMap.app"
             BlueprintName = "BrainMap"
             ReferencedContainer = "container:BrainMap.xcodeproj">
@@ -88,7 +88,7 @@
          runnableDebuggingMode = "0">
          <BuildableReference
             BuildableIdentifier = "primary"
-            BlueprintIdentifier = "PENDING_XCODEGEN_APP_ID"
+            BlueprintIdentifier = "BCC0EF66CD05F5299A5AA4C6"
             BuildableName = "BrainMap.app"
             BlueprintName = "BrainMap"
             ReferencedContainer = "container:BrainMap.xcodeproj">
