@@ -3,22 +3,62 @@ name: iOS CI
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-ci.yml"
   workflow_dispatch:
+
+concurrency:
+  group: ios-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build-and-test:
     name: Build & Test (iOS Simulator)
     runs-on: macos-26
+    timeout-minutes: 30
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          sw_vers
+          xcodebuild -version
 
-      - name: Generate Xcode project
-        run: xcodegen generate --spec ios/project.yml
+      - name: Install pinned XcodeGen and generate the project
+        # The same pinned, checksum-verified download that Xcode Cloud runs after it clones the
+        # repository. To change the XcodeGen version, edit ios/ci_scripts/ci_post_clone.sh.
+        working-directory: ios
+        run: bash ci_scripts/ci_post_clone.sh
+
+      - name: Check the committed scheme and post-clone script
+        # Xcode Cloud needs the shared scheme in git and an executable ci_post_clone.sh.
+        # A stale scheme (project.yml changed, scheme not regenerated) fails here.
+        run: |
+          set -euo pipefail
+          scheme=ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme
+          git ls-files --error-unmatch "$scheme"
+          if ! git diff --exit-code -- "$scheme"; then
+            echo "::error::$scheme is stale. Run 'xcodegen generate' in ios/ with the pinned XcodeGen and commit the result."
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=all -- ios/BrainMap.xcodeproj/xcshareddata)" ]; then
+            git status --porcelain --untracked-files=all -- ios/BrainMap.xcodeproj/xcshareddata
+            echo "::error::Unexpected files in ios/BrainMap.xcodeproj/xcshareddata. Only the generated scheme is committed."
+            exit 1
+          fi
+          mode="$(git ls-files -s ios/ci_scripts/ci_post_clone.sh | cut -d' ' -f1)"
+          if [ "$mode" != "100755" ]; then
+            echo "::error::ios/ci_scripts/ci_post_clone.sh must be executable in git (mode 100755), found '$mode'."
+            exit 1
+          fi
 
       - name: Select available iOS Simulator
         id: simulator
@@ -45,4 +85,17 @@ jobs:
             -scheme BrainMap \
             -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
             -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+      - name: Build Release (unsigned Simulator)
+        run: |
+          xcodebuild build \
+            -project ios/BrainMap.xcodeproj \
+            -scheme BrainMap \
+            -configuration Release \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"

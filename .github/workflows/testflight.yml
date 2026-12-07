@@ -1,115 +1,231 @@
+# Dispatch-only TestFlight upload for the BrainMap iOS app.
+#
+# Run manually from the Actions tab. Operator steps: docs/ios-testflight.md.
+#
+# Setup matches .github/workflows/ios-ci.yml: macos-26, Xcode 26.6 at
+# /Applications/Xcode_26.6.app, pinned XcodeGen via ios/ci_scripts/ci_post_clone.sh.
 name: TestFlight
 
 on:
   workflow_dispatch:
 
+# contents: read is enough. actions/upload-artifact v4 authenticates with the
+# runner's ACTIONS_RUNTIME_TOKEN, not GITHUB_TOKEN.
+permissions:
+  contents: read
+
+# One upload at a time. A second dispatch waits; cancelling mid-upload is worse.
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
 jobs:
-  deploy-testflight:
-    name: Archive, Sign & Upload to TestFlight
+  upload:
     runs-on: macos-26
-
+    timeout-minutes: 60
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - name: Validate required secrets
+      - name: Require App Store Connect secrets
         env:
-          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
+          set -euo pipefail
           missing=0
-          for var in IOS_BUNDLE_ID APPLE_TEAM_ID APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_KEY_ID APP_STORE_CONNECT_PRIVATE_KEY; do
-            if [ -z "${!var}" ]; then
-              echo "::error::Missing required GitHub Secret: $var"
-              missing=1
-            fi
-          done
+          if [ -z "${ASC_KEY_ID}" ]; then
+            echo "Missing required secret: ASC_KEY_ID"
+            missing=1
+          fi
+          if [ -z "${ASC_ISSUER_ID}" ]; then
+            echo "Missing required secret: ASC_ISSUER_ID"
+            missing=1
+          fi
+          if [ -z "${APPLE_TEAM_ID}" ]; then
+            echo "Missing required secret: APPLE_TEAM_ID"
+            missing=1
+          fi
+          if [ -z "${ASC_KEY_P8}" ]; then
+            echo "Missing required secret: ASC_KEY_P8"
+            missing=1
+          fi
           if [ "$missing" -ne 0 ]; then
-            echo "See docs/TESTFLIGHT_SETUP.md for setup instructions."
+            echo "Add the four repository secrets, then run this workflow again. See docs/ios-testflight.md."
+            exit 1
+          fi
+          case "$ASC_KEY_ID" in
+            *[!A-Za-z0-9]*)
+              echo "ASC_KEY_ID must contain only letters and digits."
+              exit 1
+              ;;
+          esac
+          case "$ASC_ISSUER_ID" in
+            *[!A-Za-z0-9-]*)
+              echo "ASC_ISSUER_ID must contain only letters, digits and hyphens."
+              exit 1
+              ;;
+          esac
+          case "$APPLE_TEAM_ID" in
+            *[!A-Za-z0-9]*)
+              echo "APPLE_TEAM_ID must contain only letters and digits."
+              exit 1
+              ;;
+          esac
+          if ! printf '%s' "$ASC_KEY_P8" | grep -q "PRIVATE KEY"; then
+            echo "ASC_KEY_P8 does not look like a .p8 private key. Paste the raw file contents, including the BEGIN and END lines."
             exit 1
           fi
 
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate --spec ios/project.yml
-
-      - name: Prepare App Store Connect API key
-        env:
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+      - name: Require the iOS project
         run: |
-          KEY_DIR="$RUNNER_TEMP/asc_keys"
-          mkdir -p "$KEY_DIR"
-          KEY_PATH="$KEY_DIR/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
-          if printf '%s' "$APP_STORE_CONNECT_PRIVATE_KEY" | grep -q "BEGIN PRIVATE KEY"; then
-            printf '%s\n' "$APP_STORE_CONNECT_PRIVATE_KEY" > "$KEY_PATH"
-          else
-            printf '%s' "$APP_STORE_CONNECT_PRIVATE_KEY" | tr -d '\n\r ' | base64 --decode > "$KEY_PATH"
+          set -euo pipefail
+          if [ ! -f ios/project.yml ]; then
+            echo "ios/project.yml is not on this branch."
+            exit 1
           fi
-          chmod 600 "$KEY_PATH"
-          echo "ASC_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
 
-      - name: Archive Release build
+      - name: Select Xcode 26.6
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version | tee "${RUNNER_TEMP}/xcode-version.txt"
+          grep -q "Xcode 26.6" "${RUNNER_TEMP}/xcode-version.txt"
+
+      - name: Install pinned XcodeGen and generate the project
+        working-directory: ios
+        run: bash ci_scripts/ci_post_clone.sh
+
+      - name: Write the App Store Connect API key
         env:
-          IOS_BUNDLE_ID: ${{ secrets.IOS_BUNDLE_ID }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
+          umask 077
+          printf '%s' "$ASC_KEY_P8" > "$key_path"
+          # PEM parsers reject a final line with no newline. Add one only when it is missing.
+          if [ -n "$(tail -c 1 "$key_path")" ]; then
+            printf '\n' >> "$key_path"
+          fi
+          chmod 600 "$key_path"
+          if [ ! -s "$key_path" ]; then
+            echo "The App Store Connect API key file is empty."
+            exit 1
+          fi
+
+      - name: Archive Release
+        working-directory: ios
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
+          if [ ! -f "$key_path" ]; then
+            echo "The App Store Connect API key file is missing."
+            exit 1
+          fi
           xcodebuild archive \
-            -project ios/BrainMap.xcodeproj \
+            -project BrainMap.xcodeproj \
             -scheme BrainMap \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -archivePath "$RUNNER_TEMP/BrainMap.xcarchive" \
-            BRAIN_MAP_BUNDLE_ID="$IOS_BUNDLE_ID" \
+            -archivePath "${RUNNER_TEMP}/BrainMap.xcarchive" \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$key_path" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
 
-      - name: Create ExportOptions.plist
+      - name: Export and upload to App Store Connect
         env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>method</key>
-            <string>app-store-connect</string>
-            <key>destination</key>
-            <string>upload</string>
-            <key>signingStyle</key>
-            <string>automatic</string>
-            <key>teamID</key>
-            <string>${APPLE_TEAM_ID}</string>
-            <key>uploadSymbols</key>
-            <true/>
-            <key>manageAppVersionAndBuildNumber</key>
-            <false/>
-          </dict>
-          </plist>
-          EOF
-
-      - name: Sign and upload to TestFlight
-        env:
-          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
-          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
-        run: |
+          set -euo pipefail
+          key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
+          plist_path="${RUNNER_TEMP}/ExportOptions.plist"
+          cp "${GITHUB_WORKSPACE}/ios/ExportOptions.plist" "$plist_path"
+          plutil -insert teamID -string "$APPLE_TEAM_ID" "$plist_path" >/dev/null
+          if ! plutil -extract teamID raw "$plist_path" >/dev/null; then
+            echo "The temporary export options are missing teamID."
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/export"
           xcodebuild -exportArchive \
-            -archivePath "$RUNNER_TEMP/BrainMap.xcarchive" \
-            -exportPath "$RUNNER_TEMP/export" \
-            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" \
+            -archivePath "${RUNNER_TEMP}/BrainMap.xcarchive" \
+            -exportPath "${RUNNER_TEMP}/export" \
+            -exportOptionsPlist "$plist_path" \
             -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" \
-            -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" \
-            -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+            -authenticationKeyPath "$key_path" \
+            -authenticationKeyID "$ASC_KEY_ID" \
+            -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee "${RUNNER_TEMP}/export.log"
 
-      - name: Clean up API key
+      - name: Collect dSYMs and the export log
         if: always()
-        run: rm -rf "$RUNNER_TEMP/asc_keys"
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/testflight-artefact"
+          mkdir -p "$dest"
+          if [ -d "${RUNNER_TEMP}/BrainMap.xcarchive/dSYMs" ]; then
+            cp -R "${RUNNER_TEMP}/BrainMap.xcarchive/dSYMs" "$dest/dSYMs"
+          else
+            echo "No dSYMs to collect."
+          fi
+          if [ -f "${RUNNER_TEMP}/export.log" ]; then
+            cp "${RUNNER_TEMP}/export.log" "$dest/export.log"
+            # xcodebuild quotes the key path and team id. Strip them before the log is published.
+            # Issuer first: it is the longest identifier, so a shorter id cannot split it.
+            if [ -n "${ASC_ISSUER_ID}" ]; then
+              sed -i '' "s|${ASC_ISSUER_ID}|[REDACTED]|g" "$dest/export.log"
+            fi
+            if [ -n "${ASC_KEY_ID}" ]; then
+              sed -i '' "s|${ASC_KEY_ID}|[REDACTED]|g" "$dest/export.log"
+            fi
+            if [ -n "${APPLE_TEAM_ID}" ]; then
+              sed -i '' "s|${APPLE_TEAM_ID}|[REDACTED]|g" "$dest/export.log"
+            fi
+            if grep -q "PRIVATE KEY" "$dest/export.log"; then
+              echo "The export log contains private key material and will not be uploaded."
+              rm -f "$dest/export.log"
+              exit 1
+            fi
+          else
+            echo "No export log to collect."
+          fi
+
+      - name: Upload dSYMs and export log
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: brainmap-testflight-${{ github.run_number }}
+          path: ${{ runner.temp }}/testflight-artefact
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Delete the App Store Connect API key
+        if: always()
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          key_files=("${RUNNER_TEMP}"/AuthKey_*.p8)
+          if [ "${#key_files[@]}" -eq 0 ]; then
+            echo "No App Store Connect API key file to delete."
+          else
+            rm -f "${key_files[@]}"
+            echo "Deleted the App Store Connect API key file."
+          fi
+          rm -f "${RUNNER_TEMP}/ExportOptions.plist"
