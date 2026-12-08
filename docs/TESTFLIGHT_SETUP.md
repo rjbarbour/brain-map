@@ -1,6 +1,10 @@
 # TestFlight Setup Checklist (iPhone Browser)
 
-`testflight.yml` uses **Xcode Cloud Managed Distribution Signing** via an App Store Connect API key. You do **not** need a Mac, Keychain Access, or a `.p12` certificate.
+`testflight.yml` runs on GitHub Actions (`macos-26`) using **Apple Cloud Managed Distribution Signing** via an App Store Connect API key so builds can be triggered from mobile without needing a Mac, Keychain Access, or a `.p12` certificate. Xcode Cloud remains optional for later.
+
+- **Display Name:** `Brain Map`
+- **Bundle ID:** `ai.digitalmercenaries.brain-map`
+- **Minimum OS / Devices:** Universal iOS/iPadOS **26.0+** (**iPhone 17 Pro Max** and **iPad Pro 13-inch** initially; personal Internal Testing)
 
 ---
 
@@ -10,7 +14,7 @@
 2. Note your **Team ID** (10-character string shown under **Membership details**).
 3. Go to **Certificates, Identifiers & Profiles → Identifiers → + → App IDs → App → Continue**:
    - **Description:** `Brain Map`
-   - **Bundle ID (Explicit):** choose a unique reverse-DNS ID (e.g. `com.<yourname>.brainmap`)
+   - **Bundle ID (Explicit):** `ai.digitalmercenaries.brain-map`
    - Tap **Continue → Register**.
 
 ---
@@ -22,7 +26,7 @@
    - **Platform:** iOS
    - **Name:** `Brain Map` (or another unique name if taken)
    - **Primary Language:** English
-   - **Bundle ID:** select the App ID registered in Step 1
+   - **Bundle ID:** select `ai.digitalmercenaries.brain-map` registered in Step 1
    - **SKU:** e.g. `brain-map-ios`
    - Tap **Create**.
 2. **Create an App Store Connect API Key (Admin role required for Cloud Managed Signing):**
@@ -41,7 +45,7 @@ Open `https://github.com/rjbarbour/brain-map/settings/secrets/actions` and add t
 
 | Secret Name | Value |
 | --- | --- |
-| `IOS_BUNDLE_ID` | Exact Bundle ID registered in Step 1 (e.g. `com.<yourname>.brainmap`) |
+| `IOS_BUNDLE_ID` | `ai.digitalmercenaries.brain-map` |
 | `APPLE_TEAM_ID` | 10-character Team ID from Step 1 |
 | `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID UUID from Step 2 |
 | `APP_STORE_CONNECT_KEY_ID` | 10-character Key ID from Step 2 |
@@ -53,4 +57,4 @@ Open `https://github.com/rjbarbour/brain-map/settings/secrets/actions` and add t
 
 1. Open `https://github.com/rjbarbour/brain-map/actions/workflows/testflight.yml`.
 2. Tap **Run workflow → Run workflow** on `main`.
-3. Once the workflow succeeds, open **App Store Connect → Apps → Brain Map → TestFlight** (processing typically takes 5–15 minutes), add yourself to an **Internal Testing** group, and install via the **TestFlight** iOS app.
+3. Once the workflow succeeds, open **App Store Connect → Apps → Brain Map → TestFlight** (processing typically takes 5–15 minutes), add yourself to an **Internal Testing** group, and install via the **TestFlight** app on your iPhone 17 Pro Max / iPad Pro 13-inch.

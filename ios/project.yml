@@ -1,8 +1,8 @@
 name: BrainMap
 options:
-  bundleIdPrefix: com.example
+  bundleIdPrefix: ai.digitalmercenaries
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "26.0"
   createIntermediateGroups: true
 
 settings:
@@ -10,7 +10,7 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    BRAIN_MAP_BUNDLE_ID: com.example.brainmap
+    BRAIN_MAP_BUNDLE_ID: ai.digitalmercenaries.brain-map
     DEVELOPMENT_TEAM: ""
     GENERATE_INFOPLIST_FILE: YES
 
@@ -47,4 +47,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BRAIN_MAP_BUNDLE_ID).tests
+        TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
