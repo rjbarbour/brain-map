@@ -1,6 +1,6 @@
 # Dispatch-only TestFlight upload for the BrainMap iOS app.
 #
-# Run manually from the Actions tab. Operator steps: docs/ios-testflight.md.
+# Run manually from the Actions tab. Operator steps: docs/TESTFLIGHT_SETUP.md.
 #
 # Setup matches .github/workflows/ios-ci.yml: macos-26, Xcode 26.6 at
 # /Applications/Xcode_26.6.app, pinned XcodeGen via ios/ci_scripts/ci_post_clone.sh.
@@ -53,7 +53,7 @@ jobs:
             missing=1
           fi
           if [ "$missing" -ne 0 ]; then
-            echo "Add the four repository secrets, then run this workflow again. See docs/ios-testflight.md."
+            echo "Add the four repository secrets, then run this workflow again. See docs/TESTFLIGHT_SETUP.md."
             exit 1
           fi
           case "$ASC_KEY_ID" in
@@ -153,12 +153,27 @@ jobs:
           set -euo pipefail
           key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
           plist_path="${RUNNER_TEMP}/ExportOptions.plist"
-          cp "${GITHUB_WORKSPACE}/ios/ExportOptions.plist" "$plist_path"
-          plutil -insert teamID -string "$APPLE_TEAM_ID" "$plist_path" >/dev/null
-          if ! plutil -extract teamID raw "$plist_path" >/dev/null; then
-            echo "The temporary export options are missing teamID."
-            exit 1
-          fi
+          cat > "$plist_path" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key>
+            <string>app-store-connect</string>
+            <key>destination</key>
+            <string>upload</string>
+            <key>signingStyle</key>
+            <string>automatic</string>
+            <key>teamID</key>
+            <string>${APPLE_TEAM_ID}</string>
+            <key>manageAppVersionAndBuildNumber</key>
+            <false/>
+            <key>uploadSymbols</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint "$plist_path" >/dev/null
           mkdir -p "${RUNNER_TEMP}/export"
           xcodebuild -exportArchive \
             -archivePath "${RUNNER_TEMP}/BrainMap.xcarchive" \

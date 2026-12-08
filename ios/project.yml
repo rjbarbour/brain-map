@@ -1,17 +1,16 @@
 name: BrainMap
 options:
-  bundleIdPrefix: uk.co.digitalmercenaries
+  bundleIdPrefix: ai.digitalmercenaries
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "26.0"
   createIntermediateGroups: true
-  generateEmptyDirectories: false
 
 settings:
   base:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.0"
     CURRENT_PROJECT_VERSION: "1"
-    BRAIN_MAP_BUNDLE_ID: uk.co.digitalmercenaries.BrainMap
+    BRAIN_MAP_BUNDLE_ID: ai.digitalmercenaries.brain-map
     DEVELOPMENT_TEAM: ""
     GENERATE_INFOPLIST_FILE: YES
 
@@ -37,7 +36,6 @@ targets:
     scheme:
       testTargets:
         - BrainMapTests
-      gatherCoverageData: false
 
   BrainMapTests:
     type: bundle.unit-test
@@ -49,4 +47,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(BRAIN_MAP_BUNDLE_ID).tests
+        TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES
