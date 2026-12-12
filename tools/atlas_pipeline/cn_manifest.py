@@ -40,7 +40,7 @@ def with_cranial_nerves(
     result = deepcopy(manifest)
     for record in result["structures"]:
         labels = record.get("sourceLabelIds")
-        nerves = lookup(labels[:1]) if labels is not None else None
+        nerves = lookup(labels.copy()) if labels is not None else None
         if nerves is not None and not isinstance(nerves, list):
             raise ValueError("lookup must return a list or None")
 
