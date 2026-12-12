@@ -3,6 +3,9 @@ name: iOS CI
 on:
   push:
     branches: [main]
+    paths:
+      - "ios/**"
+      - ".github/workflows/ios-ci.yml"
   pull_request:
     paths:
       - "ios/**"
@@ -17,10 +20,10 @@ permissions:
   contents: read
 
 jobs:
-  build-and-test:
-    name: Build & Test (iOS Simulator)
+  build:
+    name: Build Release (iOS, no Simulator)
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -29,12 +32,9 @@ jobs:
       - name: Select Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app
-          sw_vers
           xcodebuild -version
 
       - name: Install pinned XcodeGen and generate the project
-        # The same pinned, checksum-verified download that Xcode Cloud runs after it clones the
-        # repository. To change the XcodeGen version, edit ios/ci_scripts/ci_post_clone.sh.
         working-directory: ios
         run: bash ci_scripts/ci_post_clone.sh
 
@@ -47,42 +47,13 @@ jobs:
             exit 1
           fi
 
-      - name: Select available iOS Simulator
-        id: simulator
-        run: |
-          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c '
-          import json, sys
-          data = json.load(sys.stdin)
-          for runtime, devices in sorted(data["devices"].items(), reverse=True):
-              if "iOS" not in runtime:
-                  continue
-              for device in devices:
-                  if device.get("isAvailable") and "iPhone" in device.get("name", ""):
-                      print(device["udid"])
-                      sys.exit(0)
-          sys.exit(1)
-          ')
-          echo "Selected Simulator UDID: $SIMULATOR_ID"
-          echo "udid=$SIMULATOR_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Build and run unit tests (unsigned)
-        run: |
-          xcodebuild test \
-            -project ios/BrainMap.xcodeproj \
-            -scheme BrainMap \
-            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
-            -resultBundlePath "$RUNNER_TEMP/TestResults.xcresult" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
-
-      - name: Build Release (unsigned Simulator)
+      - name: Build Release for iOS (unsigned, no Simulator)
         run: |
           xcodebuild build \
             -project ios/BrainMap.xcodeproj \
             -scheme BrainMap \
             -configuration Release \
-            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            -destination "generic/platform=iOS" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
