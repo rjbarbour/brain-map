@@ -8,6 +8,15 @@ name: TestFlight
 on:
   workflow_dispatch:
     inputs:
+      test_mode:
+        description: "Test strategy: none (fast-track), parallel (deploy & test concurrently), gate (require tests before upload)"
+        type: choice
+        required: false
+        default: "none"
+        options:
+          - none
+          - parallel
+          - gate
       code_complete_utc:
         description: "Optional UTC timestamp (YYYY-MM-DDTHH:MM:SSZ) when code change completed"
         required: false
@@ -21,7 +30,79 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  simulator-tests-gate:
+    name: Simulator Tests (Sequential Gate)
+    if: ${{ inputs.test_mode == 'gate' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Select Xcode 26.6 and generate project
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          (cd ios && bash ci_scripts/ci_post_clone.sh)
+      - name: Run unit tests on iPhone Simulator
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          def ver(k):
+              m = re.search(r"iOS-(\d+)-(\d+)", k)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+          for rt in sorted((k for k in data if "iOS" in k and data[k]), key=ver, reverse=True):
+              for d in data[rt]:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      print(d["udid"]); sys.exit(0)
+          sys.exit(1)
+          ')
+          xcodebuild test \
+            -project ios/BrainMap.xcodeproj \
+            -scheme BrainMap \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+  simulator-tests-parallel:
+    name: Simulator Tests (Parallel Velocity Mode)
+    if: ${{ inputs.test_mode == 'parallel' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Select Xcode 26.6 and generate project
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          (cd ios && bash ci_scripts/ci_post_clone.sh)
+      - name: Run unit tests on iPhone Simulator
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          def ver(k):
+              m = re.search(r"iOS-(\d+)-(\d+)", k)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+          for rt in sorted((k for k in data if "iOS" in k and data[k]), key=ver, reverse=True):
+              for d in data[rt]:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      print(d["udid"]); sys.exit(0)
+          sys.exit(1)
+          ')
+          xcodebuild test \
+            -project ios/BrainMap.xcodeproj \
+            -scheme BrainMap \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
   upload:
+    needs: [simulator-tests-gate]
+    if: ${{ always() && (needs.simulator-tests-gate.result == 'success' || needs.simulator-tests-gate.result == 'skipped') }}
     runs-on: macos-26
     timeout-minutes: 60
     outputs:
