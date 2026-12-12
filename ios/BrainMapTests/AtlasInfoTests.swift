@@ -55,37 +55,41 @@ final class AtlasInfoTests: XCTestCase {
         assertVersionAndWarning(content)
     }
 
-    // Supply the header's production decision when wiring these sequences into XCTest.
-    private typealias Availability = @MainActor (AtlasScene?) -> (about: Bool, search: Bool)
-
     @MainActor
-    private func assertHeaderResolvesToAtlas(using availability: Availability) throws {
+    func testHeaderAvailabilityFromLoadingToAtlas() async throws {
         var inspection = InspectionState()
         var scene: AtlasScene? = nil
-        let loading = availability(scene)
+        let loading = ContentView.headerAvailability(for: scene)
         XCTAssertFalse(loading.about)
         XCTAssertFalse(loading.search)
 
         let manifest = try makeManifest(doi: "10.1234/stub.42")
         scene = inspection.load(.loaded(root: Entity(), manifest: manifest))
-        XCTAssertEqual(scene?.manifest?.dataset.doi, "10.1234/stub.42")
-        let resolved = availability(scene)
+        let content = AtlasInfoContent(manifest: scene?.manifest)
+        XCTAssertEqual(content.dataset?.doi, "10.1234/stub.42")
+        XCTAssertEqual(content.dataset?.license, "CC0-1.0")
+        XCTAssertTrue(content.description.lowercased().contains("mirrored"))
+        XCTAssertFalse(content.description.lowercased().contains("illustrative"))
+        let resolved = ContentView.headerAvailability(for: scene)
         XCTAssertTrue(resolved.about)
         XCTAssertTrue(resolved.search)
     }
 
     @MainActor
-    private func assertHeaderResolvesToPreview(using availability: Availability) throws {
+    func testHeaderAvailabilityFromLoadingToPreview() async throws {
         var inspection = InspectionState()
         var scene: AtlasScene? = nil
-        let loading = availability(scene)
+        let loading = ContentView.headerAvailability(for: scene)
         XCTAssertFalse(loading.about)
         XCTAssertFalse(loading.search)
 
         scene = inspection.load(.fallbackProcedural(root: Entity(), reason: "Test"))
         let preview = try XCTUnwrap(scene)
         XCTAssertNil(preview.manifest)
-        let resolved = availability(preview)
+        let content = AtlasInfoContent(manifest: preview.manifest)
+        XCTAssertNil(content.dataset)
+        XCTAssertTrue(content.description.lowercased().contains("illustrative"))
+        let resolved = ContentView.headerAvailability(for: preview)
         XCTAssertTrue(resolved.about)
         XCTAssertFalse(resolved.search)
     }

@@ -235,7 +235,13 @@ struct ContentView: View {
         }
     }
 
+    @MainActor
+    static func headerAvailability(for scene: AtlasScene?) -> (about: Bool, search: Bool) {
+        (about: scene != nil, search: scene?.manifest != nil)
+    }
+
     private var header: some View {
+        let availability = Self.headerAvailability(for: scene)
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
@@ -249,10 +255,14 @@ struct ContentView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.65)
             Spacer(minLength: 0)
-            if scene?.manifest != nil {
+            if availability.search {
                 Button("Search", systemImage: "magnifyingglass") { sheet = .search }
             }
-            Button("About Brain Map", systemImage: "info.circle") { sheet = .info }
+            Button("About Brain Map", systemImage: "info.circle") {
+                guard Self.headerAvailability(for: scene).about else { return }
+                sheet = .info
+            }
+            .disabled(!availability.about)
         }
         .labelStyle(.iconOnly)
         .buttonStyle(.glass)
