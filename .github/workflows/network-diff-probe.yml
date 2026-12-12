@@ -37,9 +37,9 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # The only four pins changed for subsequent candidates.
-          issue, pr = 155, 159
-          head = "642da4dcad74ea2e71e359673f3044df6bc2e8f2"
-          base = "92b9c34d7d754cb690515cd50c98363b64f88c7c"
+          issue, pr = 151, 160
+          head = "e6a98f4bef86ac200aa3980627e13c9cf86989c9"
+          base = "9c0abc56d52364ca44567e937cdd0cb9be251e86"
 
           control = ".github/workflows/network-diff-probe.yml"
           root = "ios/BrainMap/"
