@@ -1,0 +1,158 @@
+name: Disposable staged diagnostics probe
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+    paths: [.github/workflows/staged-diagnostics-probe.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: >-
+      github.repository == 'rjbarbour/brain-map' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/issue-104-staged-probe' &&
+      github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Verify pinned source and exercise only the synthetic self-check
+        shell: bash
+        run: |
+          umask 077
+          python3 -I - 2>/dev/null <<'PROBE'
+          import ast, hashlib, io, json, os, re, subprocess, tarfile, tempfile
+          from pathlib import Path
+
+          reviewed = "b6f77976e3a66619f2d1a7c741d43970e942daa6"
+          parent = "922a648bc2e6c43462652afdddcb60f929c81aef"
+          staged = ".github/workflows/ios-staged-atlas.yml"
+          probe = ".github/workflows/staged-diagnostics-probe.yml"
+          repo = "https://github.com/rjbarbour/brain-map.git"
+          branch = "refs/heads/codex/issue-104-staged-probe"
+
+          def require(ok):
+              if not ok:
+                  raise SystemExit(1)
+
+          def check(*args, data=None):
+              return subprocess.run(args, input=data, capture_output=True, check=True, timeout=60).stdout
+
+          def git(*args):
+              return check("git", *args).decode()
+
+          def scope(base, head, path, kind):
+              require(git("diff", "--name-status", "--no-renames", base, head) == f"{kind}\t{path}\n")
+              git("diff", "--check", base, head)
+              require(git("ls-tree", head, path).startswith("100644 blob "))
+              require(git("ls-tree", head, "ios/ci_scripts/ci_post_clone.sh").startswith("100755 blob "))
+              data = check("git", "show", f"{head}:{path}")
+              require(b"\0" not in data and not re.search(
+                  rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|"
+                  rb"\bsecrets\s*[\[.]", data))
+              Path(path).write_bytes(data)
+
+          print("Checking reviewed head and parent", reviewed, flush=True)
+          pr = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())["pull_request"]
+          base, head = pr["base"]["sha"], pr["head"]["sha"]
+          os.chdir(tempfile.mkdtemp(dir=os.environ["RUNNER_TEMP"]))
+          git("init", "-q")
+          git("remote", "add", "origin", repo)
+          git("config", "remote.origin.promisor", "true")
+          git("config", "remote.origin.partialclonefilter", "blob:none")
+          git("fetch", "--filter=blob:none", "--no-tags", "origin",
+              "refs/pull/92/head:refs/heads/reviewed", branch + ":refs/heads/probe", base)
+          require(git("rev-parse", "reviewed").strip() == reviewed)
+          require(git("show", "-s", "--format=%P", reviewed).strip() == parent)
+          Path(staged).parent.mkdir(parents=True)
+          print("Checking candidate diff, whitespace and hygiene", flush=True)
+          scope(parent, reviewed, staged, "M")
+          print("Checking diagnostic PR scope, whitespace and hygiene", flush=True)
+          require(git("rev-parse", "probe").strip() == head)
+          scope(git("merge-base", base, head).strip(), head, probe, "A")
+
+          print("Checking actionlint archive SHA-256", flush=True)
+          archive = check("curl", "-qfsSL", "--proto", "=https", "--max-time", "45",
+                          "https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz")
+          require(hashlib.sha256(archive).hexdigest() == "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8")
+          with tarfile.open(fileobj=io.BytesIO(archive)) as package:
+              Path("actionlint").write_bytes(package.extractfile("actionlint").read())
+          Path("actionlint").chmod(0o700)
+
+          for path in (probe, staged):
+              label = "probe" if path == probe else "candidate"
+              print(label, "YAML", flush=True)
+              doc = json.loads(check("ruby", "-ryaml", "-rjson", "-e",
+                                     "print JSON.generate(YAML.safe_load(STDIN.read))", data=Path(path).read_bytes()))
+              print(label, "actionlint", flush=True)
+              check("./actionlint", path)
+              job, = doc["jobs"].values()
+              scripts = [s["run"] for s in job["steps"] if "run" in s]
+              print(label, "Bash syntax", flush=True)
+              for script in scripts:
+                  check("/bin/bash", "-n", data=script.encode())
+              print(label, "embedded Python syntax", flush=True)
+              blocks = [body for script in scripts for body in re.findall(
+                  r"(?ms)<<'(?:PY|PROBE)'[^\n]*\n(.*?)^(?:PY|PROBE)$", script)]
+              require(len(blocks) == (1 if path == probe else 5))
+              for block in blocks:
+                  compile(block, "<embedded>", "exec")
+
+          print("Checking verbatim extraction and matrix dimensions", flush=True)
+          synthetic, = [s["run"] for s in job["steps"]
+                        if s["name"] == "Check result parser against synthetic evidence in runner temp"]
+          test_id = job["env"]["TEST_ID"]
+          require(test_id == "BrainMapTests/AtlasTests/testStagedExpandedAtlasRayAndIsolation")
+          parser, controls = re.findall(r"(?ms)<<'PY'[^\n]*\n(.*?)^PY$", synthetic)
+          wrapper, = re.findall(r"(?ms)<<'SH'\n(.*?)^SH$", synthetic)
+          check("/bin/bash", "-n", data=wrapper.encode())
+          loops = {ast.unparse(node.target): node.iter for node in ast.walk(ast.parse(controls))
+                   if isinstance(node, ast.For)}
+          require(len(loops["(leaves, verdict)"].elts) == 7)
+          require(len(loops["(nodes, category)"].elts) == 15)
+          require(ast.literal_eval(loops["status"]) == (0, 65, 70))
+
+          def exercise(directory, script, expected_wrapper, negative):
+              root = Path(directory).resolve()
+              root.mkdir()
+              # No inherited credentials, GitHub output files or real developer tools.
+              env = dict(PATH="/usr/bin:/bin", RUNNER_TEMP=str(root), TMPDIR=str(root),
+                         HOME=str(root), TEST_ID=test_id)
+              (root / "synthetic.sh").write_text(script)
+              check("/bin/bash", "-n", data=script.encode())
+              result = subprocess.run(["/bin/bash", "synthetic.sh"], cwd=root, env=env,
+                                      capture_output=True, timeout=90)
+              expected = {"synthetic.sh": script, "evidence.py": parser, "run-staged.sh": expected_wrapper}
+              if negative:
+                  expected["regressed"] = "65"
+              require({p.name for p in root.iterdir()} == set(expected))
+              for name, content in expected.items():
+                  file = root / name
+                  require(not file.is_symlink() and file.read_bytes() == content.encode())
+              require(result.stderr == b"")
+              if negative:
+                  require(result.returncode == 1 and result.stdout == b"::error::Staged evidence self-check failed\n")
+              else:
+                  require(result.returncode == 0 and result.stdout == b"")
+
+          print("Running pristine offline self-check", flush=True)
+          exercise("clean", synthetic, wrapper, False)
+          print("PASS 7 parser controls, 45 wrapper outcomes, sentinel containment", flush=True)
+          print("Checking independent early-exit mutation", flush=True)
+          old = "|| status=$?"
+          new = """|| { status=$?; printf '%d' "$status" > "$RUNNER_TEMP/regressed"; exit "$status"; }"""
+          require(wrapper.count(old) == synthetic.count(old) == 1)
+          mutant = wrapper.replace(old, new)
+          check("/bin/bash", "-n", data=mutant.encode())
+          exercise("mutant", synthetic.replace(old, new), mutant, True)
+          print("PASS negative control rejected at exit 65", flush=True)
+          print("Rechecking reviewed source and live heads", flush=True)
+          require(Path(staged).read_bytes() == check("git", "show", f"{reviewed}:{staged}"))
+          require(Path(probe).read_bytes() == check("git", "show", f"{head}:{probe}"))
+          require(set(git("ls-remote", "origin", "refs/pull/92/head", branch).splitlines()) ==
+                  {f"{reviewed}\trefs/pull/92/head", f"{head}\t{branch}"})
+          print("PASS verified", reviewed)
+          PROBE
