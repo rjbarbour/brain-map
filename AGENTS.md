@@ -39,6 +39,7 @@ During delegated delivery, reassess the board on each admission, claim, completi
 
 ## Worker handoffs
 
+- For each new delegated Brain Map session, pass `speed: "standard"` (Fast mode off) and `thinking: "medium"` explicitly to `create_thread` from the first turn, including during parallel sprints. Carry these settings into every downstream delegation. Leave existing session settings unchanged.
 - When delegating, name the issue, the coordinator and who will merge. Include these handoff rules in the brief, including for workers on older checkouts.
 - Workers record the PR link, head SHA, checks and outstanding dependencies in the existing authorised PR or issue. Include interface changes needed by other workers. For private details, read-only assignments or unavailable tracker access, leave the handoff in the worker's own thread. Keep public records free of secrets, private paths and chat identifiers.
 - The coordinator checks the tracker and worker threads, verifies results against the latest head, relays dependencies and handles stalled work. Keep the assigned merge owner. A worker can finish reporting without waiting for acknowledgement.

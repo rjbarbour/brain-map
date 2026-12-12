@@ -74,6 +74,7 @@ For every recommended execution lane, output a concise, copy-pasteable brief in 
 
 ```markdown
 ### Lane <N> — Issue #<ID>: <Short Title>
+- **New Codex sessions** — Set `speed: "standard"` and `thinking: "medium"` in every `create_thread` call, including further delegations.
 - **Execution Mode:** Single session | Parallel disjoint session (<N> of <M>, merge order #<K>) | `/swarm` (single PR)
 - **Issue:** `#<ID>` (`status:ready`, `stance:<probe|build|harden>`)
 - **Branch:** `<feat|fix|chore>/issue-<ID>-<short-slug>` (cut from latest `origin/main`)
