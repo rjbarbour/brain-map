@@ -24,19 +24,19 @@ final class AtlasPicker {
 
     func pick(
         origin: SIMD3<Float>, direction: SIMD3<Float>,
-        clip: ClipPlaneState, opacity: [String: Float]
+        clip: ClipPlaneState, opacity: [String: Float] = [:], opacityByID: [String: Float] = [:]
     ) -> AtlasStructureRecord? {
         trace(origin: origin, direction: direction, clip: clip, opacity: opacity,
-              skipGhostsAfterSolid: true)?.picked
+              opacityByID: opacityByID, skipGhostsAfterSolid: true)?.picked
     }
 
     /// A nearer ghost can cover the solid that a tap would select.
     func surfaceEvidence(
         origin: SIMD3<Float>, direction: SIMD3<Float>,
-        clip: ClipPlaneState, opacity: [String: Float]
+        clip: ClipPlaneState, opacity: [String: Float] = [:], opacityByID: [String: Float] = [:]
     ) -> SurfaceEvidence? {
         guard let hits = trace(origin: origin, direction: direction, clip: clip, opacity: opacity,
-                               skipGhostsAfterSolid: false) else { return nil }
+                               opacityByID: opacityByID, skipGhostsAfterSolid: false) else { return nil }
         return SurfaceEvidence(frontmost: hits.nearest.record, t: hits.nearest.t, picked: hits.picked)
     }
 
@@ -44,7 +44,8 @@ final class AtlasPicker {
 
     private func trace(
         origin: SIMD3<Float>, direction: SIMD3<Float>,
-        clip: ClipPlaneState, opacity: [String: Float], skipGhostsAfterSolid: Bool
+        clip: ClipPlaneState, opacity: [String: Float], opacityByID: [String: Float],
+        skipGhostsAfterSolid: Bool
     ) -> (nearest: Hit, picked: AtlasStructureRecord)? {
         guard origin.x.isFinite, origin.y.isFinite, origin.z.isFinite,
               direction.x.isFinite, direction.y.isFinite, direction.z.isFinite,
@@ -54,7 +55,8 @@ final class AtlasPicker {
         var solid: Hit?
         let uniform = clip.shaderUniform
         for (entity, record) in targets {
-            let alpha = opacity[record.tier] ?? 1
+            // A selected structure and its neighbours can share a tier.
+            let alpha = opacityByID[record.id] ?? opacity[record.tier] ?? 1
             guard alpha > 0, entity.isEnabledInHierarchy,
                   let mesh = entity.components[ModelComponent.self]?.mesh else { continue }
             if skipGhostsAfterSolid, alpha < 1, solid != nil { continue }

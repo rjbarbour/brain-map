@@ -54,6 +54,7 @@ struct InspectionState {
     var clip = ClipPlaneState()
     var layers = AtlasLayers()
     private(set) var selection: AtlasStructureRecord?
+    var surroundings: Float = 1
     private(set) var panel: Panel?
     private(set) var sliceEntry = SliceEntryState()
     private(set) var sliceSession: UUID?
@@ -112,6 +113,7 @@ struct InspectionState {
     mutating func clearSelection() {
         restoreContext()
         selection = nil
+        surroundings = 1
     }
 
     private mutating func closePanel() {
@@ -299,13 +301,15 @@ struct ContentView: View {
                 } else if let selection = inspection.selection {
                     StructureInspector(
                         record: selection,
-                        isolated: Binding(
-                            get: { inspection.isolated },
-                            set: { inspection.setIsolation($0, in: scene) }
+                        surroundings: Binding(
+                            get: { inspection.surroundings },
+                            set: { value in
+                                guard inspection.selection?.id == selection.id else { return }
+                                inspection.surroundings = value
+                            }
                         ),
                         close: { inspection.clearSelection() },
-                        datasetName: manifest.dataset.name,
-                        canIsolate: scene.canIsolate(selection, camera: inspection.camera)
+                        datasetName: manifest.dataset.name
                     )
                 }
             }
@@ -413,7 +417,8 @@ private struct InspectionViewport: View {
                 projection = content
             } update: { _ in
                 scene.update(camera: inspection.camera, clip: inspection.clip, layers: inspection.layers,
-                             selected: inspection.selection, isolated: inspection.isolated, viewport: proxy.size)
+                             selected: inspection.selection, viewport: proxy.size,
+                             surroundings: inspection.surroundings)
             }
             .frame(width: geometry.renderSize.width, height: geometry.renderSize.height)
             .position(geometry.renderCenter)
