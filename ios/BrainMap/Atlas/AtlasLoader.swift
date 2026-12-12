@@ -76,8 +76,8 @@ enum AtlasLoader {
 
     @MainActor
     static func load(from bundle: Bundle = .main) async -> AtlasLoadResult {
-        guard let usdzURL = locateResource(named: usdzResourceName, withExtension: "usdz", in: bundle),
-              let manifestURL = locateResource(named: manifestResourceName, withExtension: "json", in: bundle)
+        guard let root = bundle.resourceURL,
+              let pair = resolveResourcePair(in: root)
         else {
             return .fallbackProcedural(
                 root: BrainMapScene.makeBrainEntity(),
@@ -85,8 +85,8 @@ enum AtlasLoader {
             )
         }
 
-        return await load(manifestData: { try Data(contentsOf: manifestURL) }) {
-            try await Entity(contentsOf: usdzURL)
+        return await load(manifestData: { try Data(contentsOf: pair.manifest) }) {
+            try await Entity(contentsOf: pair.usdz)
         }
     }
 
