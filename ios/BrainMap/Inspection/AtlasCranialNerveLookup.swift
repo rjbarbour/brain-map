@@ -4,6 +4,6 @@ extension AtlasManifest {
         forCranialNerve number: Int,
         associationsByID: [String: [Int]]
     ) -> [AtlasStructureRecord] {
-        structures.filter { associationsByID[$0.id]?.first == number }
+        structures.filter { associationsByID[$0.id]?.contains(number) == true }
     }
 }
