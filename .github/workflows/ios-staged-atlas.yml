@@ -110,15 +110,17 @@ jobs:
         run: |
           set -euo pipefail
           cat > "$RUNNER_TEMP/evidence.py" <<'PY'
-          import json, os, sys
+          import json, os, resource, subprocess, sys, tempfile
+          from pathlib import Path
 
           target, suite, method = os.environ["TEST_ID"].split("/")
           expected = f"{suite}/{method}"
+          path = [("Test Plan", None), ("Unit test bundle", target),
+                  ("Test Suite", suite), ("Test Case", method)]
 
           def passed(nodes):
               # A single path excludes retries, duplicate leaves and unrelated tests.
-              for kind, name in [("Test Plan", None), ("Unit test bundle", target),
-                                 ("Test Suite", suite), ("Test Case", method)]:
+              for kind, name in path:
                   if not isinstance(nodes, list) or len(nodes) != 1:
                       return False
                   node = nodes[0]
@@ -129,28 +131,151 @@ jobs:
                   nodes = node.get("children", [])
               return nodes == [] and node["nodeIdentifier"].removesuffix("()") == expected
 
+          def classify(nodes):
+              if passed(nodes):
+                  return "passed"
+              # Failed ancestors can still contain the one expected failed or skipped case.
+              for kind, name in path:
+                  if not isinstance(nodes, list):
+                      return "unreadable_result"
+                  if len(nodes) != 1:
+                      return "missing_or_ambiguous_test"
+                  node = nodes[0]
+                  if node["nodeType"] != kind or (name and node["name"].removesuffix("()") != name):
+                      return "missing_or_ambiguous_test"
+                  nodes = node.get("children", [])
+              if node["nodeIdentifier"].removesuffix("()") != expected:
+                  return "missing_or_ambiguous_test"
+              # Only a failed case may include terminal Failure Message details.
+              if nodes != [] and not (
+                  node["result"] == "Failed" and isinstance(nodes, list)
+                  and all(isinstance(child, dict) and child.get("nodeType") == "Failure Message"
+                          and child.get("children", []) == [] for child in nodes)
+              ):
+                  return "missing_or_ambiguous_test"
+              return {"Failed": "test_failed", "Skipped": "test_skipped"}.get(node["result"], "unreadable_result")
+
+          def inspect_result(bundle):
+              if not bundle.exists():
+                  return "missing_result"
+              # Limit both extraction time and bytes written, even on a broken extractor.
+              limit = 4 * 1024 * 1024
+              with tempfile.TemporaryFile() as output:
+                  resource.setrlimit(resource.RLIMIT_FSIZE, (limit + 1, limit + 1))
+                  subprocess.run(["xcrun", "xcresulttool", "get", "test-results", "tests", "--path", str(bundle)],
+                                 stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=30)
+                  if output.seek(0, os.SEEK_END) > limit:
+                      return "unreadable_result"
+                  output.seek(0)
+                  return classify(json.load(output)["testNodes"])
+
           if __name__ == "__main__":
-              if not passed(json.load(sys.stdin)["testNodes"]):
-                  sys.exit("Expected exactly one passing staged XCTest")
+              print(inspect_result(Path(sys.argv[1])))
           PY
+          cat > "$RUNNER_TEMP/run-staged.sh" <<'SH'
+          set -euo pipefail
+          result="$BUILD_ROOT/staged.xcresult"
+          status=0
+          {
+            xcodebuild test-without-building -xctestrun "$TEST_RUN" -destination "$DESTINATION" \
+              -parallel-testing-enabled NO -only-testing:"$TEST_ID" -resultBundlePath "$result" \
+              CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$BUILD_ROOT/test.log" 2>&1 || status=$?
+          } 2>/dev/null
+
+          # A diagnostic failure must never replace xcodebuild's exit status.
+          category=$(python3 -I "$RUNNER_TEMP/evidence.py" "$result" 2>/dev/null) || category=unreadable_result
+          case "$category" in
+            passed)
+              if (( status == 0 )); then exit 0; fi
+              category=runner_failed ;;
+            test_failed|test_skipped|missing_or_ambiguous_test|missing_result) ;;
+            *) category=unreadable_result ;;
+          esac
+          {
+            printf -- '- XCTest diagnostic: %s (xcodebuild exit %d)\n' "$category" "$status" >> "${GITHUB_STEP_SUMMARY:-}"
+          } 2>/dev/null || :
+          if (( status != 0 )); then exit "$status"; fi
+          exit 1
+          SH
           cd "$RUNNER_TEMP"
-          python3 -I - <<'PY'
-          import runpy
+          python3 -I - 2>/dev/null <<'PY' || { echo "::error::Staged evidence self-check failed"; exit 1; }
+          import json, os, runpy, subprocess, sys, tempfile
+          from pathlib import Path
           passed = runpy.run_path("evidence.py")["passed"]
           case = dict(nodeType="Test Case", name="testStagedExpandedAtlasRayAndIsolation()",
                       nodeIdentifier="AtlasTests/testStagedExpandedAtlasRayAndIsolation()", result="Passed")
+          def tree(leaves, result="Passed"):
+              nodes = leaves
+              for kind, name in [("Test Suite", "AtlasTests"), ("Unit test bundle", "BrainMapTests"),
+                                 ("Test Plan", "BrainMap")]:
+                  nodes = [dict(nodeType=kind, name=name, children=nodes, result=result)]
+              return nodes
+
           for leaves, verdict in [
               ([case], True), ([], False), ([case, case], False),
               ([dict(case, result="Skipped")], False), ([dict(case, result="Failed")], False),
               ([dict(case, nodeIdentifier="AtlasTests/testBundledSceneMatchesManifestAndVisibility()")], False),
               ([dict(case, nodeIdentifier="AtlasTests/testCorticalRaysUseTheAtlasFrameAfterRecentering()")], False),
           ]:
-              nodes = leaves
-              for kind, name in [("Test Suite", "AtlasTests"), ("Unit test bundle", "BrainMapTests"),
-                                 ("Test Plan", "BrainMap")]:
-                  nodes = [dict(nodeType=kind, name=name, children=nodes, result="Passed")]
-              if passed(nodes) != verdict:
+              if passed(tree(leaves)) != verdict:
                   raise SystemExit("Result parser self-check failed")
+
+          # No real tools on PATH. Exercise the production script with private, synthetic evidence.
+          marker = f"{os.urandom(8).hex()}/file\n## Heading\n" + ":" * 2 + "warning::example"
+          case["message"] = marker
+          other = dict(case, nodeIdentifier=marker)
+          failed = dict(case, result="Failed")
+          detail = dict(nodeType="Failure Message", name=marker)
+          with tempfile.TemporaryDirectory(dir=".") as directory:
+              root = Path(directory).resolve()
+              (root / "python3").symlink_to(sys.executable)
+              for name, body in [
+                  ("xcodebuild", 'echo "$MARKER"; echo "$MARKER" >&2; exit "$STATUS"'),
+                  ("xcrun", 'echo "$MARKER" >&2; printf "%s" "$DATA"; exit "$EXTRACT"'),
+              ]:
+                  stub = root / name
+                  stub.write_text(f'#!/bin/bash\necho {name} >> "$BUILD_ROOT/calls"\n{body}\n')
+                  stub.chmod(0o700)
+              summary = root / "summary"
+              calls = root / "calls"
+              bundle = root / "staged.xcresult"
+              for nodes, category in [
+                  (tree([case]), "passed"),
+                  (tree([failed], "Failed"), "test_failed"),
+                  (tree([dict(failed, children=[detail])], "Failed"), "test_failed"),
+                  (tree([dict(failed, children=[detail, case])], "Failed"), "missing_or_ambiguous_test"),
+                  (tree([dict(failed, children=[dict(detail, children=[case])])], "Failed"), "missing_or_ambiguous_test"),
+                  (tree([dict(case, result="Skipped")]), "test_skipped"),
+                  (tree([]), "missing_or_ambiguous_test"),
+                  (tree([case, case]), "missing_or_ambiguous_test"),
+                  (tree([other]), "missing_or_ambiguous_test"),
+                  (tree([case, other]), "missing_or_ambiguous_test"),
+                  (tree([dict(case, children=[case])]), "missing_or_ambiguous_test"),
+                  (tree([case], "Failed"), "unreadable_result"),
+                  (None, "unreadable_result"),
+                  (tree([case]), "broken"),
+                  (tree([case]), "missing_result"),
+              ]:
+                  if category != "missing_result":
+                      bundle.mkdir(exist_ok=True)
+                  elif bundle.exists():
+                      bundle.rmdir()
+                  invocations = "xcodebuild\n" if category == "missing_result" else "xcodebuild\nxcrun\n"
+                  for status in (0, 65, 70):
+                      summary.write_text("")
+                      calls.write_text("")
+                      env = dict(PATH=str(root), RUNNER_TEMP=os.getcwd(), BUILD_ROOT=str(root),
+                                 GITHUB_STEP_SUMMARY=str(summary), TEST_ID=os.environ["TEST_ID"],
+                                 TEST_RUN="stub", DESTINATION="stub", MARKER=marker, STATUS=str(status),
+                                 EXTRACT="1" if category == "broken" else "0",
+                                 DATA=json.dumps({"testNodes": nodes}) if nodes else marker)
+                      run = subprocess.run(["/bin/bash", "run-staged.sh"], env=env, capture_output=True, timeout=10)
+                      expected = {"broken": "unreadable_result", "passed": "runner_failed"}.get(category, category)
+                      success = status == 0 and category == "passed"
+                      line = "" if success else f"- XCTest diagnostic: {expected} (xcodebuild exit {status})\n"
+                      if (run.stdout or run.stderr or summary.read_text() != line or calls.read_text() != invocations
+                              or run.returncode != (0 if success else status or 1)):
+                          raise SystemExit(1)
           PY
 
       - name: Stage once and verify the generated scheme and both files
@@ -272,13 +397,7 @@ jobs:
 
       - name: Run only the real staged ray and isolation case
         run: |
-          set -euo pipefail
-          result="$BUILD_ROOT/staged.xcresult"
-          xcodebuild test-without-building -xctestrun "$TEST_RUN" -destination "$DESTINATION" \
-            -parallel-testing-enabled NO -only-testing:"$TEST_ID" -resultBundlePath "$result" \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$BUILD_ROOT/test.log" 2>&1
-          xcrun xcresulttool get test-results tests --path "$result" |
-            python3 -I "$RUNNER_TEMP/evidence.py"
+          bash "$RUNNER_TEMP/run-staged.sh"
 
       - name: Report verdict
         if: always()
