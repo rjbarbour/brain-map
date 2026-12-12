@@ -142,3 +142,16 @@ def test_rejects_invalid_geometry(cube, invalid):
         affine[1, 1] = 0
     with pytest.raises(ValueError):
         measure_fidelity(mask, affine, vertices, faces)
+
+
+def test_voxel_centre_must_be_inside_tetrahedron_not_just_its_bounding_box():
+    mask = np.ones((1, 1, 1), dtype=bool)
+    affine = np.eye(4)
+    vertices = np.array([[0, 0, 0], [4, 0, 0], [0, 4, 0], [0, 0, 4]], dtype=float)
+    faces = np.array([[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]])
+
+    # Both centres are inside the box. The sloped face lies at x + y + z = 4.
+    affine[:3, 3] = [2, 2, 2]
+    assert measure_fidelity(mask, affine, vertices, faces).matched_components == 0
+    affine[:3, 3] = [1, 1, 1]
+    assert measure_fidelity(mask, affine, vertices, faces).matched_components == 1
