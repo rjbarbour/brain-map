@@ -28,19 +28,19 @@ enum BrainMapScene {
 
         // Left & right cerebral hemispheres with procedural gyri/sulci folds
         let leftHemisphere = ModelEntity(
-            mesh: makeHemisphereMesh(side: -1),
-            materials: [cortexMaterial]
-        )
-        leftHemisphere.name = "LeftHemisphere"
-        leftHemisphere.position = SIMD3<Float>(-0.044, 0.025, 0.0)
-        root.addChild(leftHemisphere)
-
-        let rightHemisphere = ModelEntity(
             mesh: makeHemisphereMesh(side: 1),
             materials: [cortexMaterial]
         )
+        leftHemisphere.name = "LeftHemisphere"
+        leftHemisphere.position = SIMD3<Float>(0.044, 0.025, 0.0)
+        root.addChild(leftHemisphere)
+
+        let rightHemisphere = ModelEntity(
+            mesh: makeHemisphereMesh(side: -1),
+            materials: [cortexMaterial]
+        )
         rightHemisphere.name = "RightHemisphere"
-        rightHemisphere.position = SIMD3<Float>(0.044, 0.025, 0.0)
+        rightHemisphere.position = SIMD3<Float>(-0.044, 0.025, 0.0)
         root.addChild(rightHemisphere)
 
         // Cerebellum (posterior inferior, with fine horizontal folia ridges)
@@ -86,7 +86,7 @@ enum BrainMapScene {
 
     private static func makeHemisphereMesh(side: Float) -> MeshResource {
         // Deformed UV sphere sculpted into an organic cerebral hemisphere with gyri/sulci
-        makeDeformedSphereMesh(name: side < 0 ? "LeftHemisphereMesh" : "RightHemisphereMesh", stacks: 40, slices: 48) { unit in
+        makeDeformedSphereMesh(name: side > 0 ? "LeftHemisphereMesh" : "RightHemisphereMesh", stacks: 40, slices: 48) { unit in
             var p = unit
 
             // Flatten medial face along the longitudinal fissure

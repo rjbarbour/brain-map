@@ -1,140 +1,342 @@
 import RealityKit
 import SwiftUI
-import simd
+
+/// The inspector and the rendered highlight share one record from the current catalogue.
+@MainActor
+struct InspectionState {
+    enum Panel { case layers, slice }
+
+    var camera = BrainCameraState()
+    var clip = ClipPlaneState()
+    var layers = AtlasLayers()
+    private(set) var selection: AtlasStructureRecord?
+    private(set) var panel: Panel?
+    private var contextCamera: BrainCameraState?
+    var isolated: Bool { contextCamera != nil }
+
+    mutating func load(_ result: AtlasLoadResult) -> AtlasScene {
+        self = InspectionState()
+        if case let .loaded(_, manifest) = result {
+            clip.updateBounds(manifest.boundsMniMm)
+        }
+        return AtlasScene(result: result, clip: clip)
+    }
+
+    mutating func select(_ record: AtlasStructureRecord?, in scene: AtlasScene, reveal: Bool = false) {
+        guard let record,
+              let current = scene.manifest?.structures.first(where: { $0.id == record.id }),
+              scene.nodes[current.entityName] != nil else {
+            clearSelection()
+            return
+        }
+        // A second hit on the isolated target keeps its current framing.
+        if reveal || selection?.id != current.id {
+            restoreContext()
+        }
+        panel = nil
+        selection = current
+        if reveal {
+            layers.reveal(current)
+            clip.reset()
+            camera.apply(.reset)
+        }
+    }
+
+    mutating func setIsolation(_ enabled: Bool, in scene: AtlasScene) {
+        guard enabled else {
+            restoreContext()
+            return
+        }
+        guard !isolated, let selection, scene.canIsolate(selection, camera: camera) else { return }
+        contextCamera = camera
+        camera.scale = 1
+        camera.magnifyScale = 1
+    }
+
+    private mutating func restoreContext() {
+        guard let contextCamera else { return }
+        camera = contextCamera
+        self.contextCamera = nil
+    }
+
+    mutating func clearSelection() {
+        restoreContext()
+        selection = nil
+    }
+
+    mutating func togglePanel(_ next: Panel) {
+        clearSelection()
+        panel = panel == next ? nil : next
+    }
+
+    mutating func toggleExterior() {
+        clearSelection()
+        panel = nil
+        layers.toggleExterior()
+    }
+
+    mutating func reset() {
+        clearSelection()
+        panel = nil
+        camera.apply(.reset)
+        clip.reset()
+        layers = AtlasLayers()
+    }
+}
 
 struct ContentView: View {
-    @State private var camera = BrainCameraState()
-    @State private var clipState = ClipPlaneState()
-    @State private var showSliceDrawer = false
+    private enum Sheet: String, Identifiable {
+        case search, info
+        var id: Self { self }
+    }
+
+    @State private var inspection = InspectionState()
     @State private var scene: AtlasScene?
-    @State private var layers = AtlasLayers()
+    @State private var sheet: Sheet?
 
     var body: some View {
-        ZStack {
+        VStack(spacing: 0) {
+            header
             if let scene {
-                GeometryReader { proxy in
-                    RealityView { content in
-                        content.camera = .virtual
-                        content.add(scene.lens)
-                        content.add(scene.root)
-                        content.add(BrainMapScene.makeLightingRig())
-                    } update: { _ in
-                        scene.lens.camera.fieldOfViewOrientation =
-                            proxy.size.width < proxy.size.height ? .horizontal : .vertical
-                        scene.update(camera: camera, clip: clipState, layers: layers)
-                    }
-                }
-                .ignoresSafeArea()
+                workspace(scene)
+                controls(scene)
             } else {
                 ProgressView("Loading atlas…")
-            }
-
-            // Dedicated transparent gesture layer above RealityView so touches are never swallowed
-            Color.clear
-                .contentShape(Rectangle())
-                .ignoresSafeArea()
-                .gesture(
-                    DragGesture(minimumDistance: 2)
-                        .onChanged { value in
-                            camera.updateDrag(
-                                translationWidth: Float(value.translation.width),
-                                translationHeight: Float(value.translation.height)
-                            )
-                        }
-                        .onEnded { _ in
-                            camera.commitDrag()
-                        }
-                )
-                .simultaneousGesture(
-                    MagnifyGesture()
-                        .onChanged { value in
-                            camera.updateMagnification(Float(value.magnification))
-                        }
-                        .onEnded { _ in
-                            camera.commitMagnification()
-                        }
-                )
-                .onTapGesture(count: 2) {
-                    camera.apply(.reset)
-                }
-
-            VStack(spacing: 10) {
-                VStack(spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(BrainMapScene.headerTitle)
-                            .font(.title2.weight(.semibold))
-                        Text(BrainMapScene.versionLabel)
-                            .font(.caption.monospaced())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(.ultraThinMaterial, in: Capsule())
-                    }
-                    Text(scene?.sourceBadge ?? "")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                    Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", camera.effectiveScale))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding(.top, 12)
-                .padding(.horizontal)
-
-                Spacer()
-
-                if scene?.manifest?.hasInterior == true {
-                    Button {
-                        layers.toggleExterior()
-                    } label: {
-                        Label(layers.exteriorHidden ? "Show exterior" : "Hide exterior",
-                              systemImage: layers.exteriorHidden ? "eye" : "eye.slash")
-                    }
-                    .buttonStyle(.bordered)
-                    .accessibilityHint("Toggles the cerebral hemispheres, cerebellum and brainstem shell")
-                }
-
-                if showSliceDrawer {
-                    ClipControlsView(clipState: $clipState)
-                        .padding(.horizontal, 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                }
-
-                HStack(spacing: 6) {
-                    ForEach(CameraPreset.allCases) { preset in
-                        Button(preset.rawValue) {
-                            camera.apply(preset)
-                        }
-                        .font(.subheadline.weight(.medium))
-                        .buttonStyle(.bordered)
-                        .controlSize(.small)
-                    }
-
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            showSliceDrawer.toggle()
-                        }
-                    } label: {
-                        Label("Slice", systemImage: "scissors")
-                            .font(.subheadline.weight(.medium))
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(clipState.hasActiveClip || showSliceDrawer ? .accentColor : .secondary)
-                    .controlSize(.small)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(.ultraThinMaterial, in: Capsule())
-                .padding(.bottom, 20)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
+        .background {
+            RadialGradient(colors: [Color(red: 0.13, green: 0.20, blue: 0.27),
+                                    Color(red: 0.035, green: 0.055, blue: 0.09)],
+                           center: .center, startRadius: 0, endRadius: 580)
+                .ignoresSafeArea()
+        }
+        .preferredColorScheme(.dark)
+        .tint(.mint)
         .task {
             guard scene == nil else { return }
             let result = await AtlasLoader.load()
             guard !Task.isCancelled else { return }
-            if case let .loaded(_, manifest) = result {
-                clipState.updateBounds(manifest.boundsMniMm)
-            }
-            scene = AtlasScene(result: result, clip: clipState)
+            scene = inspection.load(result)
         }
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .info:
+                AtlasInfo(manifest: scene?.manifest)
+            case .search:
+                if let scene, let manifest = scene.manifest {
+                    AtlasBrowser(manifest: manifest, selected: inspection.selection) { record in
+                        inspection.select(record, in: scene, reveal: true)
+                    }
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(BrainMapScene.headerTitle).font(.title2.bold())
+                    Text(BrainMapScene.versionLabel).font(.caption.monospaced())
+                }
+                if let scene {
+                    Text(scene.sourceBadge).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.65)
+            Spacer(minLength: 0)
+            if scene?.manifest != nil {
+                Button("Search", systemImage: "magnifyingglass") { sheet = .search }
+            }
+            Button("About Brain Map", systemImage: "info.circle") { sheet = .info }
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.glass)
+        .controlSize(.large)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+    }
+
+    private func workspace(_ scene: AtlasScene) -> some View {
+        GeometryReader { proxy in
+            let wide = proxy.size.width >= 600 && proxy.size.width > proxy.size.height
+            let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+            layout {
+                InspectionViewport(scene: scene, inspection: $inspection)
+                    .id(ObjectIdentifier(scene))
+                if inspection.panel != nil || inspection.selection != nil {
+                    drawer(scene, wide: wide, size: proxy.size)
+                } else if !wide && scene.canClip {
+                    Text(scene.manifest == nil
+                         ? "Drag to rotate · Pinch to zoom"
+                         : "Tap to identify · Drag to rotate · Pinch to zoom")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
+            }
+        }
+    }
+
+    private func drawer(_ scene: AtlasScene, wide: Bool, size: CGSize) -> some View {
+        let height: CGFloat = inspection.panel == .layers ? 440 : inspection.panel == .slice ? 320 : 220
+        return ScrollView {
+            if inspection.panel == .slice {
+                ClipControlsView(clipState: $inspection.clip)
+            } else if let manifest = scene.manifest {
+                if inspection.panel == .layers {
+                    LayerPanel(manifest: manifest, layers: $inspection.layers)
+                } else if let selection = inspection.selection {
+                    StructureInspector(
+                        record: selection,
+                        isolated: Binding(
+                            get: { inspection.isolated },
+                            set: { inspection.setIsolation($0, in: scene) }
+                        ),
+                        close: { inspection.clearSelection() },
+                        datasetName: manifest.dataset.name,
+                        canIsolate: scene.canIsolate(selection, camera: inspection.camera)
+                    )
+                }
+            }
+        }
+        .id(inspection.selection?.id)
+        .id(inspection.panel)
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: 420)
+        .frame(width: wide ? min(400, size.width * 0.45) : nil,
+               height: wide ? nil : min(height, size.height * 0.5))
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, 14)
+    }
+
+    private func controls(_ scene: AtlasScene) -> some View {
+        VStack(spacing: 0) {
+            if !scene.canClip {
+                Text("Slicing is unavailable on this renderer.")
+                    .font(.footnote)
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 0) {
+                Menu {
+                    ForEach(CameraPreset.allCases) { preset in
+                        Button(preset == .reset ? "Reset camera" : preset.rawValue) {
+                            inspection.camera.apply(preset)
+                        }
+                    }
+                } label: {
+                    toolLabel("View", "view.3d")
+                }
+                if scene.manifest?.hasInterior == true {
+                    let hidden = inspection.layers.exteriorHidden
+                    Button {
+                        inspection.toggleExterior()
+                    } label: {
+                        toolLabel(hidden ? "Show" : "Hide", hidden ? "eye" : "eye.slash", active: hidden)
+                    }
+                    .accessibilityLabel(hidden ? "Show exterior" : "Hide exterior")
+                    .accessibilityHint("Toggles the hemispheres, cerebellum and brainstem shell")
+                }
+                if scene.manifest != nil {
+                    Button {
+                        inspection.togglePanel(.layers)
+                    } label: {
+                        toolLabel("Layers", "square.3.layers.3d", active: inspection.panel == .layers)
+                    }
+                    .accessibilityValue(inspection.panel == .layers ? "Open" : "Closed")
+                }
+                Button {
+                    inspection.togglePanel(.slice)
+                } label: {
+                    toolLabel("Slice", "scissors", active: inspection.panel == .slice || inspection.clip.hasActiveClip)
+                }
+                .disabled(!scene.canClip)
+                .accessibilityValue(sliceStatus)
+                .accessibilityHint(scene.canClip ? "Adjust cutting planes" : "Slicing unavailable on this renderer")
+                Button {
+                    inspection.reset()
+                } label: {
+                    toolLabel("Reset", "arrow.counterclockwise")
+                }
+                .accessibilityHint("Resets the view, layers, selection and slices")
+            }
+            .buttonStyle(.plain)
+            .padding(5)
+            .frame(maxWidth: 480)
+            .glassEffect(in: .rect(cornerRadius: 28))
+            .padding(.vertical, 8)
+        }
+        .padding(.horizontal, 14)
+    }
+
+    private var sliceStatus: String {
+        let panel = inspection.panel == .slice ? "Open" : "Closed"
+        return inspection.clip.hasActiveClip ? "\(panel), cuts active" : "\(panel), no cuts"
+    }
+
+    private func toolLabel(_ title: String, _ icon: String, active: Bool = false) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon).font(.title3)
+            Text(title).font(.caption.weight(.medium)).lineLimit(1).minimumScaleFactor(0.65)
+        }
+        .foregroundStyle(active ? Color.mint : Color.primary)
+        .frame(maxWidth: .infinity, minHeight: 56)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(title)
+    }
+}
+
+private struct InspectionViewport: View {
+    let scene: AtlasScene
+    @Binding var inspection: InspectionState
+    @State private var projection: RealityViewCameraContent?
+
+    var body: some View {
+        GeometryReader { proxy in
+            RealityView { content in
+                content.camera = .virtual
+                content.add(scene.lens)
+                content.add(scene.root)
+                content.add(BrainMapScene.makeLightingRig())
+                projection = content
+            } update: { _ in
+                scene.lens.camera.fieldOfViewOrientation =
+                    proxy.size.width < proxy.size.height ? .horizontal : .vertical
+                scene.update(camera: inspection.camera, clip: inspection.clip, layers: inspection.layers,
+                             selected: inspection.selection, isolated: inspection.isolated)
+            }
+            .overlay {
+                Color.clear.contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 5)
+                        .onChanged { value in
+                            inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
+                                                         translationHeight: Float(value.translation.height))
+                        }
+                        .onEnded { _ in inspection.camera.commitDrag() })
+                    .simultaneousGesture(MagnifyGesture()
+                        .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
+                        .onEnded { _ in inspection.camera.commitMagnification() })
+                    .gesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
+                        .onEnded { gesture in
+                            switch gesture {
+                            case .first:
+                                inspection.camera.apply(.reset)
+                            case .second(let event):
+                                guard let ray = projection?.ray(through: event.location, in: .local, to: .scene) else {
+                                    inspection.clearSelection()
+                                    return
+                                }
+                                let hit = scene.pick(origin: ray.origin, direction: ray.direction)
+                                inspection.select(hit, in: scene)
+                            }
+                        })
+            }
+        }
+        .clipped()
     }
 }
 
