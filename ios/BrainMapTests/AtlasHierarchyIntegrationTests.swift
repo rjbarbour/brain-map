@@ -55,7 +55,7 @@ final class AtlasHierarchyIntegrationTests: XCTestCase {
     private func decode(_ data: Data) throws -> (AtlasManifest, [String: [Int]]) {
         let manifest = try AtlasManifest.decode(from: data)
         // The base model does not retain the optional anatomy extension.
-        let hierarchy = try AtlasHierarchy.decode(from: data)
+        let hierarchy = try AtlasHierarchy.decode(from: JSONEncoder().encode(manifest))
         return (manifest, hierarchy.anatomyByStructureID.compactMapValues(\.cranialNerves))
     }
 
@@ -99,7 +99,10 @@ final class AtlasHierarchyIntegrationTests: XCTestCase {
         let data = Data(invalid.utf8)
         let manifest = try AtlasManifest.decode(from: data)
         XCTAssertEqual(manifest.structures.map(\.id), orderedIDs)
-        XCTAssertThrowsError(try AtlasHierarchy.decode(from: data))
+        XCTAssertThrowsError(try AtlasHierarchy.decode(from: data)) { error in
+            XCTAssertEqual(error as? AtlasHierarchy.ValidationError,
+                           AtlasHierarchy.ValidationError(field: "structures[0].anatomy.cranialNerves[0]"))
+        }
     }
 
     func testDuplicateEntityNameFailsBaseValidation() {
