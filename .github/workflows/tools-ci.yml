@@ -1,0 +1,70 @@
+name: Tools CI
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths:
+      - "tools/**"
+      - ".github/workflows/tools-ci.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tools-ci-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  tools:
+    name: Static checks and synthetic pipeline tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out PR head with merge-base history
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check PR paths and whitespace
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          range="$BASE_SHA...$HEAD_SHA"
+          # Git's whitespace diagnostics can include file contents.
+          if ! git diff --check "$range" -- >/dev/null; then
+            echo "::error::PR diff check failed. Run git diff --check against the merge base."
+            exit 1
+          fi
+          git diff --name-only -z --no-renames --diff-filter=d "$range" -- |
+            python3 -I -c '
+          import sys
+
+          forbidden = (
+              b".glb", b".usdz", b".nii", b".nii.gz", b".mgz", b".trk",
+              b".obj", b".stl", b".ply", b".vtk", b".p8", b".p12", b".mobileprovision",
+          )
+          for path in sys.stdin.buffer.read().lower().split(b"\0"):
+              if path.endswith(forbidden) or path.split(b"/")[-1] == b"exportoptions.plist":
+                  sys.exit("Prohibited asset or signing file in PR.")
+          '
+
+      - name: Verify privacy manifest, encryption declaration and script mode
+        run: |
+          set -euo pipefail
+          python3 -I -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcprivacy", "rb"))'
+          grep -Eq '^[[:space:]]*INFOPLIST_KEY_ITSAppUsesNonExemptEncryption:[[:space:]]+NO[[:space:]]*$' ios/project.yml
+          mode=$(git ls-files -s -- ios/ci_scripts/ci_post_clone.sh | cut -d' ' -f1)
+          test "$mode" = 100755
+
+      - name: Run offline tests with synthetic fixtures
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/tools-venv"
+          source "$RUNNER_TEMP/tools-venv/bin/activate"
+          python -m pip install -r tools/atlas_pipeline/requirements.txt
+          python -m pytest -q tools/
