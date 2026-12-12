@@ -75,7 +75,8 @@ jobs:
             exit 1
           fi
           sudo xcode-select -s /Applications/Xcode_26.6.app
-          xcodebuild -version | grep -q "Xcode 26.6"
+          xcodebuild -version > "${RUNNER_TEMP}/xcode-version.txt"
+          grep -q "Xcode 26.6" "${RUNNER_TEMP}/xcode-version.txt"
           (cd ios && bash ci_scripts/ci_post_clone.sh)
           umask 077
           key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
