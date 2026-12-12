@@ -1,6 +1,6 @@
 # `brain-map` Open 3D Neuroanatomy Data Audit
 
-**Branch:** `research/data-audit`  
+**Status:** Merged to `main` (NextBrain CC0 baseline active in [`tools/atlas_pipeline/`](../tools/atlas_pipeline/))
 **Target Platform:** Offline native iOS (SwiftUI + RealityKit `.usdz`, continuous 3-axis clipping planes, optional MRI slice textures)  
 **Validation Method:** Primary documentation, license files, repository manifests, and ontology/LUT metadata only (no binary downloads).
 

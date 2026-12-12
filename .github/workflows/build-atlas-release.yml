@@ -35,7 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m pip install --upgrade --quiet pip
-          python3 -m pip install --quiet numpy scipy nibabel scikit-image usd-core pytest
+          python3 -m pip install --quiet -r tools/atlas_pipeline/requirements.txt
 
       - name: Run offline unit tests (synthetic fixtures)
         run: pytest -v tools/
