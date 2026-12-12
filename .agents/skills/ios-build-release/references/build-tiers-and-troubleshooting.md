@@ -42,7 +42,9 @@ gh run list -R "$repo" -w asc-testflight-setup.yml -b main --limit 5 \
   --json databaseId,createdAt,status,conclusion,url
 ```
 
-For authorised Internal delivery with no current report, dispatch the [ASC sync](../../../../.github/workflows/asc-testflight-setup.yml) on `main` with no cleanup input. This uses the ASC API on Ubuntu without building or uploading the app. If a command needs approval review, describe the delegated release and [sync effects](../SKILL.md#scope-of-internal-delivery) accurately, including enrolment and compliance updates.
+The [ASC sync](../../../../.github/workflows/asc-testflight-setup.yml) selects the **first internal group** returned by Apple. It creates `Internal` if none exists. Check the previous report for the expected group. If there is evidence of multiple groups or a different audience, resolve the target before syncing.
+
+For authorised Internal delivery with no current report, dispatch on `main` with no cleanup input. This uses the ASC API on Ubuntu without building or uploading the app. If a command needs approval review, describe the delegated release and [sync effects](../SKILL.md#scope-of-internal-delivery) accurately, including enrolment and compliance updates.
 
 ```bash
 gh workflow run asc-testflight-setup.yml -R "$repo" --ref main
@@ -53,13 +55,14 @@ Set `run` to the ID from the dispatch URL or matching report. If the CLI omits t
 ```bash
 gh run watch "${run:?Set the ASC run ID}" -R "$repo" --exit-status
 gh run view "$run" -R "$repo" --log | grep -E \
-  'build=[0-9.]+ state=|Sync complete\. Newly enrolled: [0-9]+|build #[0-9]+ progress=|hasAccessToAllBuilds=(True|False)'
+  'build=[0-9.]+ state=|Sync complete\. Newly enrolled: [0-9]+|build #[0-9]+ progress=|hasAccessToAllBuilds=(True|False)|Created internal beta group .Internal.'
 ```
 
 Read the actual rows even when the job is green.
 
 - Match the Apple build number to the intended release using the merge status, upload sequence and available Xcode Cloud details or the fallback upload log. ASC returns up to five entries per list and omits marketing versions and commit IDs from the build rows. Lists can differ in order and coverage. If concurrent uploads, reused numbers or missing rows prevent a reliable match, report the uncertainty and seek version-specific evidence. Never substitute the PR run number.
-- Require `state=VALID`, `expired=False`, resolved compliance (`usesNonExemptEncryption=False` under the current declaration), the same number in `Builds in internal group` and an enrolled tester. Automatic group access alone is insufficient. Record sync changes and the [release evidence](../SKILL.md#release-evidence-record).
+- Require `state=VALID`, `expired=False` and resolved compliance (`usesNonExemptEncryption=False` under the current declaration).
+- Confirm the reported group is `Internal`, the same number appears in `Builds in internal group` and at least one tester is enrolled. A count cannot identify a particular tester. Automatic group access alone is insufficient. Record sync changes and the [release evidence](../SKILL.md#release-evidence-record).
 - Allow time for Apple processing. If pending or newly updated, wait a few minutes and refresh the authorised report. The sync prints compliance before any fix. Investigate prolonged delays, failed processing or missing assignment before another upload. Never dispatch overlapping uploads or loop on an unchanged failure.
 
 **Worked example.** [PR #25](https://github.com/rjbarbour/brain-map/pull/25) set version `0.3.1`. [PR CI #33](https://github.com/rjbarbour/brain-map/actions/runs/49019860112) tested it. The [merge](https://github.com/rjbarbour/brain-map/commit/29e16a8959a3c52d3ad97fd8520c80a1b52a3abe) triggered Xcode Cloud. The subsequent [ASC report](https://github.com/rjbarbour/brain-map/actions/runs/49022648232) showed build **14** valid, unexpired and assigned to Internal. The version came from the merge and the build number from Apple.
