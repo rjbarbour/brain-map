@@ -51,10 +51,24 @@ enum AtlasLoader {
             )
         }
 
+        return await load(manifestData: { try Data(contentsOf: manifestURL) }) {
+            try await Entity(contentsOf: usdzURL)
+        }
+    }
+
+    @MainActor
+    static func load(
+        manifestData: () throws -> Data,
+        content: @MainActor () async throws -> Entity
+    ) async -> AtlasLoadResult {
         do {
-            let manifestData = try Data(contentsOf: manifestURL)
-            let manifest = try AtlasManifest.decode(from: manifestData)
-            let atlasContent = try await Entity(contentsOf: usdzURL)
+            let manifest = try AtlasManifest.decode(from: manifestData())
+            try manifest.validateForStaging()
+            let atlasContent = try await content()
+            guard let index = meshIndex(in: atlasContent),
+                  Set(index.keys) == Set(manifest.structures.map(\.entityName)) else {
+                throw AtlasManifestError.invalidStructure("USDZ mesh names")
+            }
 
             let root = Entity()
             root.name = "BrainRoot"
@@ -69,5 +83,19 @@ enum AtlasLoader {
                 reason: "Atlas load failed: \(error.localizedDescription)"
             )
         }
+    }
+
+    /// Index model-bearing nodes only. A named container is not a renderable
+    /// structure and a duplicate mesh name cannot be mapped unambiguously.
+    @MainActor
+    static func meshIndex(in root: Entity) -> [String: Entity]? {
+        var pending = [root]
+        var nodes = [String: Entity]()
+        while let node = pending.popLast() {
+            pending.append(contentsOf: node.children)
+            guard node.components[ModelComponent.self] != nil else { continue }
+            guard nodes.updateValue(node, forKey: node.name) == nil else { return nil }
+        }
+        return nodes
     }
 }

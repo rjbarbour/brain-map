@@ -17,6 +17,16 @@ bash ci_scripts/ci_post_clone.sh
 
 *(macOS / `macos-26` CI only: downloads pinned **XcodeGen 2.49.0** with SHA-256 verification and generates `ios/BrainMap.xcodeproj`. Only [`ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme`](ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme) is committed for Xcode Cloud; never hand-edit it.)*
 
+## Exploring and staging the atlas
+
+**Hide exterior** reveals the inner structures by hiding both cerebral hemispheres, the cerebellum and the brainstem shell. **Show exterior** restores them while keeping your view and cuts. The [NextBrain atlas](https://doi.org/10.5522/04/24243835) mirrors one hemisphere across the midline. These simplified structures are for education and do not represent an individual.
+
+The app loads its bundled atlas offline. The four-part surface still works without the exterior toggle. Clean PR builds and missing or mismatched bundles show **Procedural Preview**.
+
+1. Run [Build CC0 Atlas Release](.github/workflows/build-atlas-release.yml) on the reviewed revision with the defaults `include_inner=true` and `publish=false`. Review source coverage, mesh names, counts, geometry and checksums in the manifest and QA report.
+2. For publication, rerun that revision with `include_inner=true`, `publish=true` and a fresh `release_tag` in the form `atlas-inner-vX.Y.Z`. Never replace an existing release.
+3. Verify the tag's commit and independently compute SHA-256 for the released `BrainSurface.usdz` and `manifest.json`. Compare both with the publication QA report, then update `ATLAS_RELEASE_TAG`, `ATLAS_USDZ_SHA256` and `ATLAS_MANIFEST_SHA256` together in [ci_post_clone.sh](ios/ci_scripts/ci_post_clone.sh). Xcode Cloud validates both files before generating the project. Keep generated data out of Git.
+
 ## Project resources
 
 | Need | Resource | Role | Authority |
@@ -38,7 +48,7 @@ bash ci_scripts/ci_post_clone.sh
 
 - **iOS CI ([`ios-ci.yml`](.github/workflows/ios-ci.yml)):** Path-filtered so docs-only changes skip macOS (**Tier 0**, 0 min). On pushes to `main` and PRs touching `ios/**` or `.github/workflows/ios-ci.yml`, runs **Tier 1** (`macos-26`, Xcode 26.6): `ci_post_clone.sh`, committed `BrainMap.xcscheme` drift check, `100755` executable check, and fast unsigned `generic/platform=iOS` Release compile. Adding the `run-ui-tests` PR label (or `workflow_dispatch` with `run_simulator_tests=true`) runs **Tier 2** iPhone Simulator unit/UI tests and uploads `.xcresult` artifacts.
 - **iOS Full Regression ([`ios-regression.yml`](.github/workflows/ios-regression.yml)):** Runs **Tier 3** on `v*` release tags, weekly schedule, or manual `workflow_dispatch`: validates `PrivacyInfo.xcprivacy` and non-exempt encryption flags, compiles unsigned Release, and runs the full test suite across both **iPhone 17 Pro Max** and **iPad Pro 13-inch** Simulators.
-- **CC0 Atlas Release ([`build-atlas-release.yml`](.github/workflows/build-atlas-release.yml)):** Manual `workflow_dispatch` on `ubuntu-latest` (0 macOS min). Runs `pytest tools/`, verifies pinned NextBrain `3dAtlas.zip` SHA-256, builds watertight `BrainSurface.usdz` + `manifest.json`, and publishes them as GitHub Release assets so no binaries enter Git.
+- **CC0 Atlas Release ([`build-atlas-release.yml`](.github/workflows/build-atlas-release.yml))** runs on demand on `ubuntu-latest`. It tests the pipeline, verifies the pinned NextBrain `3dAtlas.zip` SHA-256 and builds the atlas. Publication is opt-in.
 - **TestFlight Deployment — Xcode Cloud (Primary) & GitHub Actions Fallback ([`testflight.yml`](.github/workflows/testflight.yml)):** **Xcode Cloud** automatically runs `ci_post_clone.sh` (`CI_XCODE_CLOUD=TRUE`, staging SHA-256-verified CC0 `.usdz` assets), builds from `main` using the committed `BrainMap.xcscheme`, and distributes to TestFlight Internal Testing. `testflight.yml` remains available via manual `workflow_dispatch` with `STAGE_BRAIN_ATLAS=1`, `test_mode` (`none`, `parallel`, or `gate`), 4 ASC secrets (`ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM_ID`, `ASC_KEY_P8`), ModuleCache caching, split IPA export + `altool` upload, and a zero-macOS-minute Linux poll until `processingState == VALID`.
 - **ASC TestFlight Setup ([`asc-testflight-setup.yml`](.github/workflows/asc-testflight-setup.yml)):** Manual `workflow_dispatch` on `ubuntu-latest` (3 secrets: `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`) to sync the Internal Testing beta group, inspect Xcode Cloud products/workflows/builds, and report latest build status without logging secrets or personal data.
 

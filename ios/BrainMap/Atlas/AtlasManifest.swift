@@ -6,6 +6,7 @@ enum AtlasManifestError: Error, Equatable {
     case unsupportedLicense(String)
     case emptyStructures
     case invalidBounds
+    case invalidStructure(String)
 }
 
 struct AtlasDatasetInfo: Codable, Equatable, Sendable {
@@ -21,7 +22,13 @@ struct AtlasBoundsMniMm: Codable, Equatable, Sendable {
 
     var isValid: Bool {
         min.count == 3 && max.count == 3
-            && min[0] <= max[0] && min[1] <= max[1] && min[2] <= max[2]
+            && min.indices.allSatisfy { min[$0].isFinite && max[$0].isFinite && min[$0] < max[$0] }
+    }
+
+    func contains(_ point: [Float]) -> Bool {
+        isValid && point.count == 3 && point.indices.allSatisfy {
+            point[$0].isFinite && (min[$0]...max[$0]).contains(point[$0])
+        }
     }
 
     var centerMniMm: SIMD3<Float> {
@@ -46,7 +53,9 @@ struct AtlasStructureRecord: Codable, Equatable, Identifiable, Sendable {
     let hemisphere: String
     let triangleCount: Int
     let colorHex: String
+    let centroidMniMm: [Float]?
     let license: String
+    var sourceLabelIds: [Int]? = nil
 }
 
 struct AtlasManifest: Codable, Equatable, Sendable {
@@ -57,6 +66,10 @@ struct AtlasManifest: Codable, Equatable, Sendable {
     let boundsMniMm: AtlasBoundsMniMm
     let totalTriangles: Int
     let structures: [AtlasStructureRecord]
+
+    var hasInterior: Bool {
+        structures.contains { !AtlasLayers.outerTiers.contains($0.tier) }
+    }
 
     /// Orientation-preserving (det = +1) transform from MNI152 RAS+ (mm)
     /// to RealityKit right-handed Y-up (meters):
@@ -78,14 +91,50 @@ struct AtlasManifest: Codable, Equatable, Sendable {
         guard !manifest.structures.isEmpty else {
             throw AtlasManifestError.emptyStructures
         }
+        guard manifest.boundsMniMm.isValid else {
+            throw AtlasManifestError.invalidBounds
+        }
+        var ids = Set<String>()
+        var names = Set<String>()
         for structure in manifest.structures {
+            let fields = [structure.id, structure.entityName, structure.displayName, structure.tier, structure.hemisphere]
+            guard fields.allSatisfy({ !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }),
+                  structure.triangleCount > 0,
+                  ids.insert(structure.id).inserted, names.insert(structure.entityName).inserted,
+                  structure.centroidMniMm.map(manifest.boundsMniMm.contains) ?? true else {
+                throw AtlasManifestError.invalidStructure(structure.id)
+            }
             guard structure.license == requiredLicense else {
                 throw AtlasManifestError.unsupportedLicense(structure.license)
             }
         }
-        guard manifest.boundsMniMm.isValid else {
-            throw AtlasManifestError.invalidBounds
-        }
         return manifest
+    }
+
+    /// Legacy catalogues omit centroids. A staged expanded pair must carry them
+    /// for every mesh and identify the source labels of each inner structure.
+    func validateForStaging() throws {
+        let expanded = hasInterior
+        var remaining = totalTriangles
+        var exterior = Set<String>()
+        for record in structures {
+            guard record.triangleCount <= remaining else {
+                throw AtlasManifestError.invalidStructure(record.id)
+            }
+            remaining -= record.triangleCount
+            if expanded && record.centroidMniMm == nil {
+                throw AtlasManifestError.invalidStructure(record.id)
+            }
+            if AtlasLayers.outerTiers.contains(record.tier) {
+                let key = "\(record.tier):\(record.hemisphere)"
+                guard exterior.insert(key).inserted else { throw AtlasManifestError.invalidStructure(key) }
+            } else if record.sourceLabelIds?.isEmpty != false {
+                throw AtlasManifestError.invalidStructure(record.id)
+            }
+        }
+        guard remaining == 0 else { throw AtlasManifestError.invalidStructure("totalTriangles") }
+        guard exterior == ["cortex:left", "cortex:right", "cerebellum:midline", "brainstem_shell:midline"] else {
+            throw AtlasManifestError.invalidStructure("exterior")
+        }
     }
 }
