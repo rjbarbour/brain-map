@@ -89,7 +89,7 @@ def check_manifest(data, doi, archive):
     if not isinstance(manifest, dict):
         raise AuditError("INVALID_MANIFEST")
     schema = manifest.get("schemaVersion")
-    if not isinstance(schema, str) or not re.fullmatch(r"1\.[0-9]+(?:\.[0-9]+)?", schema):
+    if not isinstance(schema, str) or not re.fullmatch(r"1\.[0-9]+\.[0-9]+", schema):
         raise AuditError("INVALID_SCHEMA")
     dataset = manifest.get("dataset")
     if not isinstance(dataset, dict):
