@@ -80,6 +80,11 @@ struct ViewportPosition: Equatable, Sendable {
 struct ClipControlsView: View {
     @Binding var clipState: ClipPlaneState
     @Binding var position: ViewportPosition
+    let proposal: (axis: ClipAxis, state: ClipAxisState)?
+    let advance: (Float) -> Void
+    let canReset: Bool
+    let reset: () -> Void
+    @State private var axes: [ClipAxis] = [.sagittal, .coronal, .axial]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -87,13 +92,11 @@ struct ClipControlsView: View {
                 Label("3-Axis Slice (MNI mm)", systemImage: "scissors")
                     .font(.subheadline.weight(.semibold))
                 Spacer()
-                Button("Reset Slices") {
-                    clipState.reset()
-                }
+                Button("Reset Slices", action: reset)
                 .font(.caption.weight(.medium))
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
-                .disabled(!clipState.hasActiveClip)
+                .disabled(!canReset)
             }
 
             ViewThatFits(in: .horizontal) {
@@ -109,21 +112,22 @@ struct ClipControlsView: View {
             }
             .font(.subheadline.weight(.medium))
 
-            axisRow(
-                plane: .sagittal,
-                axis: $clipState.sagittal,
-                range: clipState.sagittalRangeMm
-            )
-            axisRow(
-                plane: .coronal,
-                axis: $clipState.coronal,
-                range: clipState.coronalRangeMm
-            )
-            axisRow(
-                plane: .axial,
-                axis: $clipState.axial,
-                range: clipState.axialRangeMm
-            )
+            ForEach(axes, id: \.self) { plane in
+                switch plane {
+                case .sagittal:
+                    axisRow(plane: plane, axis: $clipState.sagittal, range: clipState.sagittalRangeMm)
+                case .coronal:
+                    axisRow(plane: plane, axis: $clipState.coronal, range: clipState.coronalRangeMm)
+                case .axial:
+                    axisRow(plane: plane, axis: $clipState.axial, range: clipState.axialRangeMm)
+                }
+            }
+        }
+        .onAppear {
+            // Keep the suggested slider in reach and stationary through its first drag.
+            if let first = proposal?.axis {
+                axes = [first] + axes.filter { $0 != first }
+            }
         }
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -171,17 +175,24 @@ struct ClipControlsView: View {
         range: ClosedRange<Float>
     ) -> some View {
         let title = plane.title
-        let retainedSide = plane.retainedSide(for: axis.wrappedValue)
-        let position = ClipPositionText(positionMm: axis.wrappedValue.positionMm)
+        let preview = proposal?.axis == plane ? proposal?.state : nil
+        let displayed = preview ?? axis.wrappedValue
+        let retainedSide = plane.retainedSide(for: displayed)
+        let position = ClipPositionText(positionMm: displayed.positionMm)
+        let status = preview == nil ? retainedSide : "Preview · Slide to cut · \(retainedSide)"
         return VStack(spacing: 4) {
             HStack(spacing: 8) {
-                Toggle(isOn: axis.isEnabled) {
+                Toggle(isOn: Binding(
+                    get: { preview != nil || axis.wrappedValue.isEnabled },
+                    set: { axis.wrappedValue.isEnabled = $0 }
+                )) {
                     Text(title)
                         .font(.caption.weight(.medium))
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
                 .accessibilityLabel("\(plane.rawValue), \(plane.increasingDirection)")
+                .accessibilityHint(preview == nil ? "" : "Turn off to dismiss the preview")
 
                 Spacer()
 
@@ -210,14 +221,26 @@ struct ClipControlsView: View {
 
             Slider(
                 value: Binding(
-                    get: { Double(axis.wrappedValue.positionMm) },
-                    set: { axis.wrappedValue.positionMm = Float($0) }
+                    get: { Double(axis.wrappedValue.isEnabled ? axis.wrappedValue.positionMm : displayed.positionMm) },
+                    set: { value in
+                        if axis.wrappedValue.isEnabled {
+                            axis.wrappedValue.positionMm = Float(value)
+                        } else if preview != nil {
+                            advance(Float(value))
+                        }
+                    }
                 ),
                 in: Double(range.lowerBound)...Double(range.upperBound)
             )
-            .disabled(!axis.wrappedValue.isEnabled)
+            .disabled(!displayed.isEnabled)
             .accessibilityLabel(plane.accessibilityLabel)
-            .accessibilityValue(position.spoken)
+            .accessibilityValue("\(position.spoken), \(status)")
+            if preview != nil {
+                Text("Preview · Slide to begin cutting")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.tint)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }
