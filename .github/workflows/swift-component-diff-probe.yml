@@ -37,9 +37,9 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # Pilot only when all three candidate pins are empty.
-          issue, pr = 149, 154
-          head = "c0d2fa0fe91f88dbfc254568d51d7a6ee7dd6d74"
-          base = "f670468a8aae211218f28f1fef8392af2f407fee"
+          issue, pr = 146, 158
+          head = "ea274408e3f340093d2956711525402acd5b58c8"
+          base = "929524e541cc3268ee205ca72c74b8602e9601d8"
 
           control = ".github/workflows/swift-component-diff-probe.yml"
           root = "ios/BrainMap/"
