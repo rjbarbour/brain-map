@@ -36,6 +36,10 @@ MANIFEST_FILENAME = "manifest.json"
 QA_FILENAME = "qa_report.json"
 SURFACE_SPEC = Path(__file__).with_name("surface_spec.json")
 INNER_SPEC = Path(__file__).with_name("inner_spec.json")
+# Keep the staging contract independent of tiers emitted by the builder.
+SUPPORTED_INNER_TIERS = frozenset({
+    "deep_forebrain", "ventricles", "brainstem_nucleus", "brainstem_tract", "cn_root",
+})
 
 
 @dataclass
@@ -654,8 +658,11 @@ def validate_atlas_dir(dist_dir: Path, max_triangles: int = 35000) -> dict[str, 
 
     records = {s["entityName"]: s for s in structures}
     for name, s in records.items():
-        if name in exterior and any(s[k] != exterior[name][k] for k in ("tier", "hemisphere")):
-            raise ValueError(f"structure_names: incorrect exterior metadata for {name}")
+        if name in exterior:
+            if any(s[k] != exterior[name][k] for k in ("tier", "hemisphere")):
+                raise ValueError(f"structure_names: incorrect exterior metadata for {name}")
+        elif s["tier"] not in SUPPORTED_INNER_TIERS:
+            raise ValueError(f"inner_tier: unsupported tier {s['tier']!r} for {name}")
         low, high = _bounds(part_by_name[name])
         if np.any(low < atlas_min) or np.any(high > atlas_max):
             raise ValueError(f"bounds: {name} extends outside atlas")

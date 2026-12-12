@@ -60,6 +60,7 @@ struct AtlasStructureRecord: Codable, Equatable, Identifiable, Sendable {
 
 struct AtlasManifest: Codable, Equatable, Sendable {
     static let requiredLicense = "CC0-1.0"
+    static let outerTiers = ["cortex", "cerebellum", "brainstem_shell"]
     private static let innerTiers: Set<String> = [
         "deep_forebrain", "ventricles", "brainstem_nucleus", "brainstem_tract", "cn_root"
     ]
@@ -128,7 +129,7 @@ struct AtlasManifest: Codable, Equatable, Sendable {
             if expanded && record.centroidMniMm == nil {
                 throw AtlasManifestError.invalidStructure(record.id)
             }
-            if AtlasLayers.outerTiers.contains(record.tier) {
+            if Self.outerTiers.contains(record.tier) {
                 let key = "\(record.tier):\(record.hemisphere)"
                 guard exterior.insert(key).inserted else { throw AtlasManifestError.invalidStructure(key) }
             } else {
