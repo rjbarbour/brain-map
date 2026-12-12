@@ -46,6 +46,7 @@ struct BrainCameraState: Equatable, Sendable {
 
     private var orbitVector: SIMD4<Float>?
     private var previousTranslation = SIMD2<Float>.zero
+    private var invalidDragSample = false
 
     init(preset: CameraPreset = .reset) {
         self.yaw = preset.yaw
@@ -54,7 +55,9 @@ struct BrainCameraState: Equatable, Sendable {
     }
 
     var effectiveYaw: Float {
-        yaw + dragYaw
+        // InspectionFit rejects nonfinite live input. Keep the last valid
+        // angles and orientation intact for rendering and the next sample.
+        invalidDragSample ? .nan : yaw + dragYaw
     }
 
     var effectivePitch: Float {
@@ -67,7 +70,7 @@ struct BrainCameraState: Equatable, Sendable {
 
     var rotation: simd_quatf {
         if let orbitVector { return simd_quatf(vector: orbitVector) }
-        let qYaw = simd_quatf(angle: effectiveYaw, axis: SIMD3<Float>(0, 1, 0))
+        let qYaw = simd_quatf(angle: yaw + dragYaw, axis: SIMD3<Float>(0, 1, 0))
         let qPitch = simd_quatf(angle: effectivePitch, axis: SIMD3<Float>(1, 0, 0))
         return qYaw * qPitch
     }
@@ -81,13 +84,19 @@ struct BrainCameraState: Equatable, Sendable {
         // so the first inward sample at a tilt limit immediately reverses.
         let translation = SIMD2(translationWidth, translationHeight)
         let delta = (translation - previousTranslation) * sensitivity
-        previousTranslation = translation
+        guard delta.x.isFinite, delta.y.isFinite else {
+            invalidDragSample = true
+            return
+        }
 
         let currentPitch = effectivePitch
         let nextPitch = Self.clampPitch(currentPitch + delta.y)
         let turn = SIMD3<Float>(nextPitch - currentPitch, delta.x, 0)
         let angle = simd_length(turn)
-        guard angle > 0, angle.isFinite else { return }
+        invalidDragSample = !angle.isFinite
+        guard !invalidDragSample else { return }
+        previousTranslation = translation
+        guard angle > 0 else { return }
 
         // Pre-multiply in screen space. A diagonal sample is one turn about
         // the combined screen axes, so retracing it also inverts the turn.
@@ -100,6 +109,7 @@ struct BrainCameraState: Equatable, Sendable {
 
     mutating func commitDrag() {
         let pose = orbitVector
+        invalidDragSample = false
         yaw = effectiveYaw
         pitch = effectivePitch
         dragYaw = 0
