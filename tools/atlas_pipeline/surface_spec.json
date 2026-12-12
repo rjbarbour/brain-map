@@ -1,0 +1,53 @@
+{
+  "schemaVersion": "1.0.0",
+  "dataset": {
+    "name": "NextBrain CC0 Surface",
+    "doi": "10.5522/04/24243835",
+    "license": "CC0-1.0",
+    "archiveSha256": "feef33d5913b3931525a590ea389800a746551ea02083e94ca1b122eecff4283"
+  },
+  "targetVoxelMm": 4.0,
+  "maxTotalTriangles": 35000,
+  "gaussianSigma": 1.15,
+  "taubinIterations": 8,
+  "midlineGapMm": 0.6,
+  "cerebellumLabelIds": [595, 597, 611, 715, 721, 751, 752],
+  "brainstemLabelIds": [
+    310, 352, 384, 385, 386, 401, 403, 412, 414, 415, 431, 435, 436, 447, 464,
+    465, 468, 469, 470, 471, 472, 492, 496, 498, 499, 507, 510, 515, 520, 521,
+    525, 526, 527, 528, 531, 541, 542, 543, 546, 580, 581, 589, 591, 592, 599,
+    600, 610, 617, 624, 630, 649, 654, 655, 659, 660, 662, 666, 669, 671, 677,
+    682, 685, 687, 689, 690, 693, 694, 695, 697, 699, 703, 717, 724, 725, 726,
+    731, 755, 756, 765, 771, 779, 827, 828, 829, 842, 844
+  ],
+  "parts": {
+    "LeftHemisphere": {
+      "displayName": "Left Cerebral Hemisphere",
+      "tier": "cortex",
+      "hemisphere": "left",
+      "colorHex": "#E6B8B3",
+      "roughness": 0.62
+    },
+    "RightHemisphere": {
+      "displayName": "Right Cerebral Hemisphere",
+      "tier": "cortex",
+      "hemisphere": "right",
+      "colorHex": "#E6B8B3",
+      "roughness": 0.62
+    },
+    "Cerebellum": {
+      "displayName": "Cerebellum",
+      "tier": "cerebellum",
+      "hemisphere": "midline",
+      "colorHex": "#C79491",
+      "roughness": 0.68
+    },
+    "BrainstemShell": {
+      "displayName": "Brainstem",
+      "tier": "brainstem_shell",
+      "hemisphere": "midline",
+      "colorHex": "#E0CCC2",
+      "roughness": 0.70
+    }
+  }
+}

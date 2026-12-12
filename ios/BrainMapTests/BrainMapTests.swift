@@ -1,11 +1,13 @@
+import Foundation
 import RealityKit
 import XCTest
+import simd
 @testable import BrainMap
 
 final class BrainMapTests: XCTestCase {
     func testVersionLabelMatchesRelease() {
         XCTAssertEqual(BrainMapScene.headerTitle, "Brain Map")
-        XCTAssertEqual(BrainMapScene.versionLabel, "v0.2.3")
+        XCTAssertEqual(BrainMapScene.versionLabel, "v0.2.4")
     }
 
     @MainActor
@@ -56,5 +58,70 @@ final class BrainMapTests: XCTestCase {
         XCTAssertEqual(state.yaw, CameraPreset.reset.yaw, accuracy: 1e-5)
         XCTAssertEqual(state.pitch, CameraPreset.reset.pitch, accuracy: 1e-5)
         XCTAssertEqual(state.scale, 1.0, accuracy: 1e-5)
+    }
+
+    func testAtlasManifestDecodingAndValidation() throws {
+        let validJSON = """
+        {
+          "schemaVersion": "1.0.0",
+          "dataset": {
+            "name": "NextBrain CC0 Surface",
+            "doi": "10.5522/04/24243835",
+            "license": "CC0-1.0",
+            "archiveSha256": "abc123"
+          },
+          "boundsMniMm": { "min": [-80, -110, -70], "max": [80, 90, 90] },
+          "totalTriangles": 24000,
+          "structures": [
+            {
+              "id": "LeftHemisphere",
+              "entityName": "LeftHemisphere",
+              "displayName": "Left Cerebral Hemisphere",
+              "tier": "cortex",
+              "hemisphere": "left",
+              "triangleCount": 9000,
+              "colorHex": "#E6B8B3",
+              "license": "CC0-1.0"
+            }
+          ]
+        }
+        """
+        let manifest = try AtlasManifest.decode(from: Data(validJSON.utf8))
+        XCTAssertEqual(manifest.schemaVersion, "1.0.0")
+        XCTAssertEqual(manifest.structures.count, 1)
+
+        // MNI center is (0, -10, 10) mm -> RK meters = (0, 0.010, -0.010)
+        let centerRK = manifest.boundsMniMm.visualCenterRealityKitMeters
+        XCTAssertEqual(centerRK.x, 0.0, accuracy: 1e-6)
+        XCTAssertEqual(centerRK.y, 0.010, accuracy: 1e-6)
+        XCTAssertEqual(centerRK.z, -0.010, accuracy: 1e-6)
+
+        // Direct coordinate transform check: MNI (10, 20, 30) mm -> RK (-0.010, 0.030, 0.020) m
+        let rk = AtlasManifest.mniMmToRealityKitMeters(SIMD3<Float>(10, 20, 30))
+        XCTAssertEqual(rk.x, -0.010, accuracy: 1e-6)
+        XCTAssertEqual(rk.y, 0.030, accuracy: 1e-6)
+        XCTAssertEqual(rk.z, 0.020, accuracy: 1e-6)
+
+        // Reject unsupported schemaVersion
+        let badSchemaJSON = validJSON.replacingOccurrences(of: "\"1.0.0\"", with: "\"2.0.0\"")
+        XCTAssertThrowsError(try AtlasManifest.decode(from: Data(badSchemaJSON.utf8))) { err in
+            XCTAssertEqual(err as? AtlasManifestError, .unsupportedSchema("2.0.0"))
+        }
+
+        // Reject non-CC0 license
+        let badLicenseJSON = validJSON.replacingOccurrences(of: "\"CC0-1.0\"", with: "\"CC-BY-NC-4.0\"")
+        XCTAssertThrowsError(try AtlasManifest.decode(from: Data(badLicenseJSON.utf8))) { err in
+            XCTAssertEqual(err as? AtlasManifestError, .unsupportedLicense("CC-BY-NC-4.0"))
+        }
+    }
+
+    @MainActor
+    func testAtlasLoaderFallsBackGracefullyWhenUnstaged() async {
+        // Test bundle contains no staged USDZ; loader must return procedural fallback safely.
+        let result = await AtlasLoader.load(from: Bundle(for: BrainMapTests.self))
+        XCTAssertFalse(result.isRealAtlas)
+        XCTAssertEqual(result.sourceBadge, "Procedural Preview")
+        XCTAssertEqual(result.rootEntity.name, "BrainRoot")
+        XCTAssertFalse(result.rootEntity.children.isEmpty)
     }
 }

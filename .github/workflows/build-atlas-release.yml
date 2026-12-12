@@ -1,0 +1,99 @@
+# Dispatch-only offline CC0 atlas builder & GitHub Release publisher (ubuntu-latest, 0 macOS min).
+#
+# Runs pytest on synthetic fixtures, downloads the pinned UCL NextBrain 3dAtlas.zip (CC0 1.0,
+# SHA-256 verified), builds watertight BrainSurface.usdz + manifest.json + qa_report.json,
+# validates all topology/license/triangle-budget gates, and publishes them as a GitHub Release
+# so no binary assets are ever committed to Git history.
+name: Build CC0 Atlas Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag to create/update (e.g. atlas-surface-v0.1.0)"
+        required: true
+        default: "atlas-surface-v0.1.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-atlas-release
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    name: Build & Publish NextBrain CC0 Surface
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Python pipeline dependencies
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade --quiet pip
+          python3 -m pip install --quiet numpy scipy nibabel scikit-image usd-core pytest
+
+      - name: Run offline unit tests (synthetic fixtures)
+        run: pytest -v tools/
+
+      - name: Download & verify pinned NextBrain 3dAtlas.zip (CC0 1.0)
+        run: |
+          set -euo pipefail
+          EXPECTED_SHA256="feef33d5913b3931525a590ea389800a746551ea02083e94ca1b122eecff4283"
+          mkdir -p /tmp/nextbrain_cache
+          curl --fail --silent --show-error --location \
+            --retry 3 --retry-delay 3 \
+            -o /tmp/nextbrain_cache/3dAtlas.zip \
+            "https://ndownloader.figshare.com/files/42561616"
+          ACTUAL_SHA256="$(sha256sum /tmp/nextbrain_cache/3dAtlas.zip | awk '{print $1}')"
+          if [ "${ACTUAL_SHA256}" != "${EXPECTED_SHA256}" ]; then
+            echo "::error::NextBrain 3dAtlas.zip SHA-256 mismatch (expected ${EXPECTED_SHA256}, got ${ACTUAL_SHA256})"
+            exit 1
+          fi
+          echo "NextBrain 3dAtlas.zip SHA-256 verified."
+
+      - name: Build and validate watertight BrainSurface.usdz + manifest.json
+        run: |
+          set -euo pipefail
+          python3 -m tools.atlas_pipeline.build_surface \
+            --source /tmp/nextbrain_cache/3dAtlas.zip \
+            --out build/dist
+          ls -lh build/dist/
+          echo "USDZ_SHA256=$(sha256sum build/dist/BrainSurface.usdz | awk '{print $1}')"
+          echo "MANIFEST_SHA256=$(sha256sum build/dist/manifest.json | awk '{print $1}')"
+
+      - name: Publish pinned CC0 GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          USDZ_SHA="$(sha256sum build/dist/BrainSurface.usdz | awk '{print $1}')"
+          MANIFEST_SHA="$(sha256sum build/dist/manifest.json | awk '{print $1}')"
+          NOTES="$(cat <<EOF
+          Pinned CC0 1.0 Public Domain simplified 4-part outer-brain surface built reproducibly from UCL NextBrain \`3dAtlas.zip\` (\`doi:10.5522/04/24243835\`, CC0 1.0).
+
+          - \`BrainSurface.usdz\` SHA-256: \`${USDZ_SHA}\`
+          - \`manifest.json\` SHA-256: \`${MANIFEST_SHA}\`
+          EOF
+          )"
+          if gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${RELEASE_TAG}" \
+              build/dist/BrainSurface.usdz \
+              build/dist/manifest.json \
+              build/dist/qa_report.json \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" --notes "${NOTES}"
+          else
+            gh release create "${RELEASE_TAG}" \
+              build/dist/BrainSurface.usdz \
+              build/dist/manifest.json \
+              build/dist/qa_report.json \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Atlas Surface ${RELEASE_TAG} (NextBrain CC0)" \
+              --notes "${NOTES}"
+          fi
