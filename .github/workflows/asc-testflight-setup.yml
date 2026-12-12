@@ -262,4 +262,31 @@ jobs:
               f"Total testers in internal group: {len(final_testers)}. "
               f"Builds in internal group: {[b.get('attributes', {}).get('version') for b in group_builds]}."
           )
+
+          # 6. Inspect Xcode Cloud product, workflows, and recent build runs (if onboarded)
+          try:
+              ci_prod = api("GET", f"/apps/{app_id}/ciProduct").get("data")
+          except RuntimeError as exc:
+              ci_prod = None
+              print(f"Xcode Cloud product lookup note: {exc}")
+
+          if ci_prod:
+              prod_id = ci_prod["id"]
+              print(f"Xcode Cloud product: {ci_prod.get('attributes', {}).get('name')} (id={prod_id})")
+              workflows = api("GET", f"/ciProducts/{prod_id}/workflows").get("data", [])
+              print(f"Xcode Cloud workflows ({len(workflows)}):")
+              for wf in workflows:
+                  wa = wf.get("attributes", {})
+                  actions = [a.get("actionType") for a in (wa.get("actions") or [])]
+                  print(f"  - '{wa.get('name')}' enabled={wa.get('isEnabled')} actions={actions}")
+              runs = api("GET", f"/ciProducts/{prod_id}/buildRuns", params={"limit": 5}).get("data", [])
+              print(f"Recent Xcode Cloud build runs ({len(runs)}):")
+              for r in runs:
+                  ra = r.get("attributes", {})
+                  print(
+                      f"  - build #{ra.get('number')} progress={ra.get('executionProgress')} "
+                      f"status={ra.get('completionStatus')} created={ra.get('createdDate')}"
+                  )
+          else:
+              print("Xcode Cloud product: not configured.")
           PY
