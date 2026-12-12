@@ -31,6 +31,15 @@ def record(*kinds):
     }
 
 
+def excluded_record(*kinds):
+    data = record(*kinds)
+    for owner in [data, *data["observations"]]:
+        identity = owner["candidate"]
+        identity["mri"] = "excluded"
+        del identity["mriSha256"]
+    return data
+
+
 def run_cli(path):
     return subprocess.run(
         [sys.executable, str(SCRIPT), str(path)], capture_output=True, text=True
@@ -107,14 +116,47 @@ def test_invalid_identity_fails_even_without_observations(field, invalid):
 
 
 def test_excluded_mri_needs_no_digest_and_hex_is_case_insensitive():
-    data = record("archive")
+    data = excluded_record("archive")
     row = data["observations"][0]["candidate"]
-    for identity in (data["candidate"], row):
-        identity["mri"] = "excluded"
-        del identity["mriSha256"]
     for field in ("mainSha", "usdzSha256", "manifestSha256"):
         row[field] = row[field].upper()
     assert check_evidence(data) == (["archive"], KINDS[:-1], [])
+
+
+def test_included_mri_digest_is_case_insensitive():
+    data = record("archive")
+    data["observations"][0]["candidate"]["mriSha256"] = IDENTITY["mriSha256"].upper()
+    assert check_evidence(data) == (["archive"], KINDS[:-1], [])
+
+
+@pytest.mark.parametrize("value", ["e" * 64, "", None], ids=["digest", "empty", "null"])
+@pytest.mark.parametrize(
+    "where, errors",
+    [
+        ("device", ["observations[1].candidate.mriSha256"]),
+        ("reference", ["candidate.mriSha256"]),
+        ("both", ["candidate.mriSha256", "observations[1].candidate.mriSha256"]),
+    ],
+)
+def test_excluded_mri_forbids_digest_key(tmp_path, where, errors, value):
+    data = excluded_record("simulator", "device")
+    if where in ("reference", "both"):
+        data["candidate"]["mriSha256"] = value
+    if where in ("device", "both"):
+        data["observations"][1]["candidate"]["mriSha256"] = value
+
+    observed, pending = (["simulator"], KINDS[1:]) if where == "device" else ([], KINDS)
+    path = tmp_path / "CONFIDENTIAL.json"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    result = run_cli(path)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [
+        " ".join(["observed:", *observed]),
+        " ".join(["pending:", *pending]),
+        *errors,
+    ]
+    assert result.stderr == ""
+    assert check_evidence(data) == (observed, pending, errors)
 
 
 def test_cli_incomplete_consistent_evidence_succeeds(tmp_path):
