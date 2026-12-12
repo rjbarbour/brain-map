@@ -18,7 +18,7 @@ enum AnatomyRelationshipLookup {
 
         // Count before validation so even a malformed repeat makes its target ambiguous.
         let linksByTarget = Dictionary(grouping: source.related, by: \.id)
-        let bibliography = Dictionary(grouping: citations.filter { source.citationKeys.contains($0.key) }, by: \.key)
+        let bibliography = Dictionary(grouping: citations, by: \.key)
 
         return source.related.compactMap { link in
             guard !link.id.allSatisfy(\.isWhitespace), link.id != conceptID,
