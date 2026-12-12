@@ -1,10 +1,104 @@
 import CoreGraphics
+import RealityKit
 import simd
 
 @MainActor
 enum ExteriorLabelSampling {
+    nonisolated static let entityNames: Set<String> = [
+        "LeftHemisphere", "RightHemisphere", "Cerebellum", "BrainstemShell"
+    ]
+
+    typealias Anchor = (point: CGPoint, world: SIMD3<Float>)
+
+    static func anchors(
+        mesh: MeshResource, clip: SIMD4<Float>, eye: SIMD3<Float>, viewport: CGRect,
+        project: (SIMD3<Float>) -> Anchor?
+    ) -> [Anchor] {
+        var candidates: [Anchor] = []
+        var bounds: CGRect = .null
+        let modes = Int(clip.w)
+        func visit(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>) {
+            // Prefer surfaces facing the camera. The ray confirmation below also
+            // rejects self-occlusion and intervening anatomy.
+            let normal = simd_cross(b - a, c - a)
+            guard simd_dot(normal, eye - a) > 0 else { return }
+            func append(_ centre: SIMD3<Float>) {
+                guard let anchor = project(centre), viewport.contains(anchor.point) else { return }
+                candidates.append(anchor)
+                bounds = bounds.union(CGRect(origin: anchor.point, size: .zero))
+            }
+            if modes == 0 {
+                append((a + b + c) / 3)
+                return
+            }
+            let polygon = retainedPolygon([a, b, c], clip: clip)
+            guard polygon.count >= 3 else { return }
+            for i in 1..<(polygon.count - 1) {
+                let u = polygon[0], v = polygon[i], w = polygon[i + 1]
+                guard simd_length_squared(simd_cross(v - u, w - u)) > 0 else { continue }
+                append((u + v + w) / 3)
+            }
+        }
+        for model in mesh.contents.models {
+            for part in model.parts {
+                if let indices = part.triangleIndices {
+                    let vertices = part.positions.elements
+                    indices.forEach { a, b, c in
+                        visit(vertices[Int(a)], vertices[Int(b)], vertices[Int(c)])
+                    }
+                } else {
+                    part.positions.forEach(visit)
+                }
+            }
+        }
+        func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+            let dx = a.x - b.x, dy = a.y - b.y
+            return dx * dx + dy * dy
+        }
+        guard !candidates.isEmpty else { return [] }
+        let centre = CGPoint(x: bounds.midX, y: bounds.midY)
+        var primary = candidates[0]
+        for candidate in candidates.dropFirst() where distance(candidate.point, centre) < distance(primary.point, centre) {
+            primary = candidate
+        }
+        var alternate = primary
+        for candidate in candidates where distance(candidate.point, primary.point) > distance(alternate.point, primary.point) {
+            alternate = candidate
+        }
+        return primary.point == alternate.point ? [primary] : [primary, alternate]
+    }
+
+    /// Intersect a triangle with the same retained half-spaces as the clip shader.
+    static func retainedPolygon(_ triangle: [SIMD3<Float>], clip: SIMD4<Float>) -> [SIMD3<Float>] {
+        var polygon = triangle
+        for axis in 0..<3 {
+            let mode = (Int(clip.w) >> (2 * axis)) & 3
+            guard mode == 1 || mode == 2 else { continue }
+            guard var previous = polygon.last else { return [] }
+            var retained: [SIMD3<Float>] = []
+            func distance(_ point: SIMD3<Float>) -> Float {
+                mode == 1 ? clip[axis] - point[axis] : point[axis] - clip[axis]
+            }
+            var previousDistance = distance(previous)
+            for point in polygon {
+                let nextDistance = distance(point)
+                if (previousDistance >= 0) != (nextDistance >= 0) {
+                    let t = previousDistance / (previousDistance - nextDistance)
+                    var boundary = previous + t * (point - previous)
+                    boundary[axis] = clip[axis]
+                    retained.append(boundary)
+                }
+                if nextDistance >= 0 { retained.append(point) }
+                previous = point
+                previousDistance = nextDistance
+            }
+            polygon = retained
+        }
+        return polygon
+    }
+
     /// Scene handoff for each record: project the barycentre of each nondegenerate
-    /// retained triangle fragment in front of the camera into workspace points.
+    /// camera-facing, retained triangle fragment in front of the camera into workspace points.
     /// Among points inside the viewport, choose the one nearest the centre of
     /// their bounding rectangle, then the distinct point farthest from the first
     /// if available. Break distance ties by mesh, part, triangle and fragment

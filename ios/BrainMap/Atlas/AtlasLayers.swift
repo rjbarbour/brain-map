@@ -122,6 +122,40 @@ final class AtlasScene {
         opacityByID[record.id] ?? 0
     }
 
+    func exteriorLabelSamples(
+        in viewport: CGRect, project: (SIMD3<Float>) -> CGPoint?, ray: (CGPoint) -> AtlasRay?
+    ) -> [String: [ExteriorLabelPlacement.Sample]] {
+        guard let manifest, viewport.width > 0, viewport.height > 0 else { return [:] }
+        var samples: [String: [ExteriorLabelPlacement.Sample]] = [:]
+        for record in manifest.structures where ExteriorLabelSampling.entityNames.contains(record.entityName) {
+            let alpha = effectiveOpacity(for: record)
+            guard alpha > 0, let node = nodes[record.entityName], node.isEnabledInHierarchy,
+                  let mesh = node.components[ModelComponent.self]?.mesh else { continue }
+            let transform = node.transformMatrix(relativeTo: nil)
+            let eye = node.convert(position: lens.position(relativeTo: nil), from: nil)
+            let anchors = ExteriorLabelSampling.anchors(
+                mesh: mesh, clip: displayedClip.shaderUniform, eye: eye, viewport: viewport
+            ) { local in
+                let p = transform * SIMD4<Float>(local, 1)
+                let world = SIMD3<Float>(p.x, p.y, p.z)
+                guard world.z < lens.position.z, let point = project(world) else { return nil }
+                return (point, world)
+            }
+            samples[record.id] = anchors.map { anchor in
+                guard let tap = ray(anchor.point) else {
+                    return .init(point: anchor.point, enabled: false, retained: true,
+                                 inIsolationScope: true, visibleSurfaceID: nil, pickerID: nil)
+                }
+                return ExteriorLabelSampling.sample(
+                    point: anchor.point, worldPoint: anchor.world, ray: tap,
+                    evidence: surfaceEvidence(origin: tap.origin, direction: tap.direction),
+                    effectiveOpacity: alpha, visible: true, retained: true, inIsolationScope: true
+                )
+            }
+        }
+        return samples
+    }
+
     func canIsolate(_ record: AtlasStructureRecord, camera: BrainCameraState) -> Bool {
         guard let node = node(for: record.id) else { return false }
         return fit(node, camera: camera) != nil

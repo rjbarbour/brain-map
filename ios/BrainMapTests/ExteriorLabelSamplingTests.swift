@@ -7,6 +7,29 @@ final class ExteriorLabelSamplingTests: XCTestCase {
     private typealias Sample = ExteriorLabelPlacement.Sample
 
     @MainActor
+    func testCandidatePolygonTracksCommittedCutAndFlip() async {
+        let triangle: [SIMD3<Float>] = [[-1, 0, 0], [1, 0, 0], [-1, 1, 0]]
+        XCTAssertEqual(ExteriorLabelSampling.retainedPolygon(triangle, clip: .zero), triangle)
+        XCTAssertEqual(ExteriorLabelSampling.retainedPolygon(triangle, clip: [0, 0, 0, 1]),
+                       [[-1, 0, 0], [0, 0, 0], [0, 0.5, 0], [-1, 1, 0]])
+        XCTAssertEqual(ExteriorLabelSampling.retainedPolygon(triangle, clip: [0, 0, 0, 2]),
+                       [[0, 0, 0], [1, 0, 0], [0, 0.5, 0]])
+    }
+
+    @MainActor
+    func testWorkspaceProjectionInvertsShiftedTapMapping() async throws {
+        for moveUp in [true, false] {
+            var position = ViewportPosition()
+            if moveUp { position.moveUp() } else { position.moveDown() }
+            let geometry = ViewportGeometry(size: CGSize(width: 431, height: 389), position: position)
+            let workspace = CGPoint(x: 115, y: 143)
+            let result = geometry.workspacePoint(try XCTUnwrap(geometry.localPoint(workspace)))
+            XCTAssertEqual(result.x, workspace.x, accuracy: 1e-6)
+            XCTAssertEqual(result.y, workspace.y, accuracy: 1e-6)
+        }
+    }
+
+    @MainActor
     func testSameRecordCutInvalidatesFrontPointAndRestoresIt() async throws {
         let scene = Scene()
         scene.core.isEnabled = false

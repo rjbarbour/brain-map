@@ -22,10 +22,6 @@ struct ExteriorLabelOverlay: View {
     }
     @State private var sizes: [String: Measurement] = [:]
 
-    private static let exterior: Set<String> = [
-        "LeftHemisphere", "RightHemisphere", "Cerebellum", "BrainstemShell"
-    ]
-
     static func resolve(
         workspace: CGRect, exclusions: [CGRect], selectedID: String?,
         enabled: Bool, manifestPresent: Bool, currentRevision: UInt64, sampleRevision: UInt64,
@@ -34,7 +30,7 @@ struct ExteriorLabelOverlay: View {
         guard enabled, manifestPresent, currentRevision == sampleRevision else { return [] }
         var seen = Set<String>()
         let candidates = records.compactMap { record -> ExteriorLabelPlacement.Record? in
-            guard (exteriorIDs ?? exterior).contains(record.id),
+            guard (exteriorIDs ?? ExteriorLabelSampling.entityNames).contains(record.id),
                   seen.insert(record.id).inserted else { return nil }
             return .init(id: record.id, size: record.size, samples: Array(record.samples.prefix(2)))
         }
@@ -46,7 +42,7 @@ struct ExteriorLabelOverlay: View {
 
     var body: some View {
         if enabled, let manifest, currentRevision == sampleRevision {
-            let subjects = manifest.structures.filter { Self.exterior.contains($0.entityName) }
+            let subjects = manifest.structures.filter { ExteriorLabelSampling.entityNames.contains($0.entityName) }
             let currentSize = typeSize
             let bold = weight == .bold
             let records = subjects.map { subject in
