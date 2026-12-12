@@ -11,16 +11,16 @@ Read [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md) 
 
 ## Stage 1: Orient & Claim
 
-1. **Bind to one issue:** Confirm the target GitHub Issue is `status:ready` (or that Rob explicitly authorised a bounded Tier 0/chore PR). Never combine multiple issues in one PR.
+1. **Bind to one issue:** For a delegated issue still in shaping, [complete triage](../backlog-triage/SKILL.md) and advance it when ready. A directly authorised bounded Tier 0 chore may proceed without a Ready label. Never combine multiple issues in one PR.
 2. **Read the issue contract completely:**
    ```bash
    gh issue view <ID> -R rjbarbour/brain-map --json title,body,labels,comments
    ```
    Trust the Ready contract; do not re-shape settled decisions. Only return to `status:shaping` if a material Ready assumption breaks (`RT-01..RT-04`).
-3. **Sync `main` and cut a dedicated branch (never push directly to `main`):**
+3. **Use a dedicated branch.** In a clean checkout, branch from the latest remote main. Use an isolated worktree if the checkout is busy. Resume an existing issue branch in its own checkout.
    ```bash
-   git fetch origin && git checkout main && git pull --ff-only
-   git checkout -b <feat|fix|chore>/issue-<ID>-<short-slug>
+   git fetch origin main
+   git switch --no-track -c "${branch:?Set the issue branch name}" origin/main
    ```
 4. **Update tracker state:** Transition the issue label from `status:ready` → `status:in-progress` (WIP limit: 1 primary issue per session lane) and note the branch name if helpful.
 
@@ -32,7 +32,7 @@ Read [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md) 
    - **Coupled multi-module single issue:** Use `/swarm` only when one issue spans coupled modules (e.g., Python `tools/` + Swift loader + tests) inside the **same single branch/PR**.
 3. **Linux VM vs. macOS boundary:**
    - Never assume `swift`, `xcodebuild`, `xcrun`, `plutil`, or macOS XcodeGen exist in the Linux VM.
-   - If the task unexpectedly requires changing targets/schemes in `ios/project.yml`, **stop and flag** — macOS XcodeGen regeneration of `BrainMap.xcscheme` is needed before `ios-ci.yml` can pass.
+   - If the task unexpectedly requires changing targets/schemes in `ios/project.yml`, use the [scheme regeneration procedure](../../rules/ios-project-conventions.md#scheme-regeneration).
 4. **Never weaken tests or gates:** Add or strengthen unit tests (`BrainMapTests`, `pytest`) where appropriate; never delete or loosen assertions to pass CI.
 5. **Checkpoint cleanly:** Keep commits focused and recoverable; ensure `git status` has zero stray/untracked artifacts before review.
 
@@ -54,7 +54,7 @@ python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcpriv
 
 ## Stage 4: Push, Open PR & Monitor `ios-ci.yml`
 
-1. Push the branch and open a PR referencing `Closes #<ID>` using the template in [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md):
+1. Push the branch and open a PR referencing `Refs #<ID>` when acceptance remains pending or `Closes #<ID>` when closure is appropriate using the template in [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md):
    ```bash
    git push -u origin <branch>
    gh pr create -R rjbarbour/brain-map --base main --head <branch> --title "<concise title> (#<ID>)" --body "..."
@@ -63,12 +63,12 @@ python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcpriv
    ```bash
    gh pr edit <PR#> -R rjbarbour/brain-map --add-label run-ui-tests
    ```
-3. **Wait for GitHub Actions `ios-ci.yml`:** Monitor with `gh pr checks <PR#> -R rjbarbour/brain-map` or `gh run watch <run-id> -R rjbarbour/brain-map --exit-status`.
-4. **Circuit-Breaker Stop Rule:** If the same CI/build failure repeats **twice** without a clear root-cause fix — or if a missing secret, macOS-only step, or changed DoR assumption blocks progress — **stop**, document the exact failure/logs on the PR/issue, and escalate to Rob.
+3. **Verify applicable CI.** Check the event and path filters in [`ios-ci.yml`](../../../.github/workflows/ios-ci.yml). For Tier 0, confirm the workflow is intentionally skipped and proceed. Investigate any missing expected run. Monitor active checks with `gh pr checks <PR#> -R rjbarbour/brain-map` or `gh run watch <run-id> -R rjbarbour/brain-map --exit-status`.
+4. **Handle failures.** Follow [Handling blockers](../../../AGENTS.md#handling-blockers). Record redacted evidence and keep the affected merge pending until the required checks pass. A cancelled or superseded run requires checking the latest commit.
 5. **Move issue to Review:** Once checks are green (or Tier 0 path-filtered as expected), update the issue label from `status:in-progress` → `status:review`.
 
 ## Stage 5: Review, Merge & DoD Closeout
 
 1. **Separate evidence claims:** Never mark an issue Done before the PR is merged into `main` and all required post-merge or TestFlight checks are verified (see [`.agents/skills/ios-build-release/SKILL.md`](../ios-build-release/SKILL.md) for TestFlight release steps).
-2. **Merge-when-green (POC standing rule):** Because `brain-map` is a personal POC/exploration app prioritising velocity, agents may squash-merge their PR cleanly into `main` once all required Linux VM checks and `ios-ci.yml` Tier 1/2 checks pass (no manual PR approval wait required unless a circuit-breaker stop rule triggers). Report exact git state (`pushed`, `PR open`, `merged`, or `fully synchronised`).
+2. **Merge when green.** Apply the [standing merge rule](../../../AGENTS.md#unattended-execution) after independent review and all applicable static and Tier 1/2 checks. Verify path filters for Tier 0. Mark your own draft ready when review is complete, squash-merge through the PR and report the resulting Git state.
 3. **Closeout:** Confirm DoD (`DD-01..DD-05`), record residual risks or follow-up issues in the PR/issue comment, and verify the issue closes cleanly on merge (or stays `status:review` if awaiting Rob's manual TestFlight visual approval).

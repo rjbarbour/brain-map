@@ -11,7 +11,7 @@ Read [references/dor-checklist.md](references/dor-checklist.md) when evaluating 
 
 ## Operating Rhythm & Authority Boundaries
 
-1. **Triage does not execute code.** Shaping, editing an issue, admitting `status:ready`, and executing code are distinct approvals. Never cut a feature branch or edit app code during triage unless explicitly asked to transition into execution.
+1. **Follow the handoff.** For triage alone, stay within the requested planning or tracker work. For delegated delivery, use [the unattended execution rules](../../../AGENTS.md#unattended-execution) and continue from triage into execution within the agreed scope.
 2. **Keep the Ready queue small:** Maintain **1–3** issues in `status:ready`; leave later work lightly specified in `status:shaping`.
 3. **Prefer the smallest valuable slice:** Challenge premature architecture, speculative tooling, or bundled multi-feature issues. Split any item that cannot be reviewed and verified in a single PR.
 4. **Refine one decision at a time:** Do the repository research first (`gh issue list`, `gh pr list`, file inspection) so Rob only makes concrete, high-signal product or priority calls.
@@ -47,7 +47,7 @@ Apply labels cleanly via `gh issue edit`:
 - Exactly one `stance:*` label (`stance:probe`, `stance:build`, `stance:harden`).
 - Domain labels as applicable (`ios`, `rendering`, `ui`, `data-pipeline`, `documentation`, `bug`, `enhancement`).
 
-Only transition `status:shaping` → `status:ready` after Rob agrees to the shaped contract.
+For delegated work, move `status:shaping` → `status:ready` when the checklist is satisfied. Document any unresolved dependency and which steps it affects. Leave a decision reserved to the owner open and continue other authorised work.
 
 ## Step 3: File-Level Blast-Radius & Parallel-Lane Triage
 

@@ -23,8 +23,8 @@ Read [references/build-tiers-and-troubleshooting.md](references/build-tiers-and-
 ## Non-Negotiable Release Invariants
 
 1. **Separate evidence claims:** Keep **compiled**, **archived**, **uploaded**, **processed (`VALID`)**, **assigned**, **installed**, and **physically verified** as distinct states. Upload success is never TestFlight readiness.
-2. **Never speculatively mutate signing credentials:** Do not recreate, delete, or rename certificates, profiles, or Xcode Cloud workflows as a speculative fix. Stop and escalate to Rob if Apple requires authentication, 2FA, or signing changes.
-3. **Scheme-drift stop rule (Linux VM):** If a PR changes targets or scheme structure in `ios/project.yml`, stop and flag for macOS XcodeGen regeneration of `BrainMap.xcscheme`. Never hand-edit `.xcscheme` or weaken `ios-ci.yml`.
+2. **Never speculatively mutate signing credentials:** Do not recreate, delete, or rename certificates, profiles, or Xcode Cloud workflows as a speculative fix. If Apple requires human authentication, 2FA or an unapproved signing change, pause that operation and follow [Handling blockers](../../../AGENTS.md#handling-blockers).
+3. **Scheme drift.** Follow the [scheme regeneration procedure](../../rules/ios-project-conventions.md#scheme-regeneration). Never hand-edit `.xcscheme` or weaken `ios-ci.yml`.
 4. **Public-repo secret & PII hygiene:** Never commit `.p8`/`.p12`/`.mobileprovision`/`ExportOptions.plist` or print secrets, raw tester emails, or personal names in logs or PR comments.
 
 ## Common Operational Commands (via `gh`)

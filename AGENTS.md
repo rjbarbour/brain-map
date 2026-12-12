@@ -13,13 +13,18 @@
 - **Linux VM vs. macOS verification split:** Run static and `pytest` checks in the Linux VM; delegate macOS compile and Simulator verification to GitHub Actions [`ios-ci.yml`](.github/workflows/ios-ci.yml) (the PR gate). **Xcode Cloud** is reserved for `main` → TestFlight.
 - **Strict scope:** Do not add anatomy features, dataset downloaders, third-party SDKs, or extra documentation files unless requested by the active issue.
 
-## Circuit-Breaker Stop Rule
+## Unattended execution
 
-Stop and escalate to Rob before continuing if:
-1. The same CI or build failure repeats **twice** without a clear root-cause fix.
-2. A required secret, credential, or macOS-only step (such as regenerating `BrainMap.xcscheme` via XcodeGen) is unavailable.
-3. A Definition of Ready assumption changes materially (scope, dependency, risk, or verification path).
-4. An action would trigger an irreversible external, signing, or destructive mutation.
+- Follow the user's latest scope. For a preflight alone, inspect the workflow and report findings without running the app or changing it. When the user delegates delivery, carry the agreed work through shaping, implementation, review and authorised integration without asking again at each stage.
+- An empty Ready queue does not end a delegated milestone. Use the [triage checklist](.agents/skills/backlog-triage/references/dor-checklist.md) to refine the next in-scope issue. Resolve routine choices, record assumptions and advance it when ready. Respect explicit exclusions and decisions the user reserved.
+- For an authorised PR, arrange independent review (a fresh code audit counts), address findings and verify the applicable checks on the latest commit. Once green and mergeable, squash-merge and verify applicable post-merge checks. No extra owner approval is required unless the user or an enforced rule requires it. If GitHub auto-merge is off, monitor checks and perform the merge directly through the PR.
+- Keep outstanding physical-device acceptance in `status:review` and use `Refs #<ID>`. Check the specific dependency before delaying later work. An open issue or milestone alone does not block implementation. Defer closure and any decision that actually needs device feedback. Never claim an unperformed check.
+
+## Handling blockers
+
+Identify the exact operation and verify what prevents it. After two identical failures without a clear fix, stop repeating the attempt. Diagnose the cause, change approach or isolate the affected step. Use available authorised tools before assuming a missing capability, credential or macOS step needs human intervention.
+
+Pause the affected action for a genuine missing permission, material change outside delegated scope, required human judgement, or unapproved irreversible, signing or destructive action. Preserve [project stop rules](INTENT.md#7-stop-rules) and required checks. Continue independent authorised work. Report what is blocked, what can proceed and whether the user needs to act now, later or at all. Name the smallest required action and the rule or error behind it.
 
 ## Skills & Authority Map
 
