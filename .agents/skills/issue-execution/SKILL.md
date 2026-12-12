@@ -67,6 +67,8 @@ python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcpriv
 4. **Handle failures.** Follow [Handling blockers](../../../AGENTS.md#handling-blockers). Record redacted evidence and keep the affected merge pending until the required checks pass. A cancelled or superseded run requires checking the latest commit.
 5. **Move issue to Review:** Once checks are green (or Tier 0 path-filtered as expected), update the issue label from `status:in-progress` → `status:review`.
 
+For delegated work, follow [Worker handoffs](../../../AGENTS.md#worker-handoffs) at review and whenever blocked. Include the head SHA and distinguish passed, pending, failed and intentionally skipped checks. The assigned merge owner performs Stage 5. Other workers continue their assigned verification without asking to message the coordinator.
+
 ## Stage 5: Review, Merge & DoD Closeout
 
 1. **Separate evidence claims:** Never mark an issue Done before the PR is merged into `main` and all required post-merge or TestFlight checks are verified (see [`.agents/skills/ios-build-release/SKILL.md`](../ios-build-release/SKILL.md) for TestFlight release steps).

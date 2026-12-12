@@ -75,6 +75,7 @@ For every recommended execution lane, output a concise, copy-pasteable brief in 
 - **Execution Mode:** Single session | Parallel disjoint session (<N> of <M>, merge order #<K>) | `/swarm` (single PR)
 - **Issue:** `#<ID>` (`status:ready`, `stance:<probe|build|harden>`)
 - **Branch:** `<feat|fix|chore>/issue-<ID>-<short-slug>` (cut from latest `origin/main`)
+- **Handoff:** Coordinator `<role>`, merge owner `<role>`. The owner authorises routine coordination between Brain Map sessions, subject to tool permissions. Record the PR, SHA, checks and dependencies on the authorised tracker or in your own thread. The coordinator reads them. Skip optional messages without permission and never prompt for a routine update.
 - **Allowed File Paths:** `<explicit glob/path list>`
 - **Forbidden File Paths:** `<shared hotspots or other lanes' paths; never commit binaries/secrets>`
 - **Linux VM Checks:** `<exact pytest / static / plist / diff commands>`
