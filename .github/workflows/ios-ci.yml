@@ -38,9 +38,22 @@ jobs:
         working-directory: ios
         run: bash ci_scripts/ci_post_clone.sh
 
-      - name: Check post-clone script permissions
+      - name: Check the committed scheme and post-clone script
+        # Xcode Cloud needs the shared scheme in git and an executable ci_post_clone.sh.
+        # A stale scheme (project.yml changed, scheme not regenerated) fails here.
         run: |
           set -euo pipefail
+          scheme=ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme
+          git ls-files --error-unmatch "$scheme"
+          if ! git diff --exit-code -- "$scheme"; then
+            echo "::error::$scheme is stale. Run 'xcodegen generate' in ios/ with the pinned XcodeGen and commit the result."
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain --untracked-files=all -- ios/BrainMap.xcodeproj/xcshareddata)" ]; then
+            git status --porcelain --untracked-files=all -- ios/BrainMap.xcodeproj/xcshareddata
+            echo "::error::Unexpected files in ios/BrainMap.xcodeproj/xcshareddata. Only the generated scheme is committed."
+            exit 1
+          fi
           mode="$(git ls-files -s ios/ci_scripts/ci_post_clone.sh | cut -d' ' -f1)"
           if [ "$mode" != "100755" ]; then
             echo "::error::ios/ci_scripts/ci_post_clone.sh must be executable in git (mode 100755), found '$mode'."

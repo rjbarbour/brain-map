@@ -1,5 +1,12 @@
 # Generated Xcode project (regenerated via XcodeGen from ios/project.yml)
-*.xcodeproj
+ios/BrainMap.xcodeproj/*
+# Exception: the shared scheme that XcodeGen generates is committed, so Xcode Cloud can see it.
+# Regenerate it with `xcodegen generate`. Do not hand-edit it. CI fails if it drifts.
+!ios/BrainMap.xcodeproj/xcshareddata/
+ios/BrainMap.xcodeproj/xcshareddata/*
+!ios/BrainMap.xcodeproj/xcshareddata/xcschemes/
+ios/BrainMap.xcodeproj/xcshareddata/xcschemes/*
+!ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme
 
 # Xcode build & user artifacts
 DerivedData/
