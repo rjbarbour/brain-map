@@ -1,0 +1,161 @@
+{
+  "maxTotalTriangles": 300000,
+  "midlineLabelIds": [161, 436, 465, 471, 521, 586],
+  "deepForebrain": {
+    "Hippocampus": {
+      "displayName": "Hippocampal formation",
+      "labelIds": [326, 339, 340, 341, 342, 343, 344, 345, 346, 347, 354, 364, 365, 367, 368, 369, 370, 371, 372, 373, 374, 375, 404, 405, 407, 408, 409, 410, 411, 418, 419, 420, 421, 422, 432, 558, 559, 561, 562, 563, 564, 565, 566, 567, 568, 569, 571, 572, 573, 574, 575, 576],
+      "colorHex": "#6EBC93"
+    },
+    "Amygdala": {
+      "displayName": "Amygdala",
+      "labelIds": [214, 215, 216, 217, 238, 240, 242, 277, 278, 279, 295, 301, 320, 377],
+      "colorHex": "#FF8967"
+    },
+    "Thalamus": {
+      "samplingOffset": [5, 2, 4],
+      "displayName": "Thalamus",
+      "labelIds": [190, 191, 218, 219, 220, 221, 222, 223, 224, 225, 252, 253, 254, 274, 282, 283, 284, 285, 286, 303, 312, 313, 314, 350, 378, 379, 380, 381, 382, 394, 395, 396, 397, 398, 399, 423, 424, 425, 426, 441, 442, 443, 454, 458, 478, 479, 484, 492, 504, 505, 508, 510, 512, 517, 519, 578, 811, 813],
+      "colorHex": "#D69DED"
+    },
+    "Hypothalamus": {
+      "samplingOffset": [2, 2, 1],
+      "displayName": "Hypothalamus",
+      "labelIds": [147, 149, 150, 160, 181, 192, 193, 194, 196, 207, 227, 228, 229, 230, 232, 243, 244, 245, 255, 256, 268, 275, 297, 304, 305, 306, 307, 308],
+      "colorHex": "#FBB563"
+    },
+    "Caudate": {
+      "samplingOffset": [2, 3, 3],
+      "displayName": "Caudate nucleus",
+      "labelIds": [48, 118, 393],
+      "colorHex": "#5AD2CB"
+    },
+    "Putamen": {
+      "displayName": "Putamen",
+      "labelIds": [79, 349],
+      "colorHex": "#FF767F"
+    },
+    "GlobusPallidusExternal": {
+      "displayName": "Globus pallidus, external segment (GPe)",
+      "labelIds": [119],
+      "colorHex": "#EBDB72"
+    },
+    "GlobusPallidusInternal": {
+      "displayName": "Globus pallidus, internal segment (GPi)",
+      "labelIds": [206],
+      "colorHex": "#89C46F"
+    },
+    "VentralPallidum": {
+      "displayName": "Ventral pallidum",
+      "labelIds": [120],
+      "colorHex": "#D39174"
+    },
+    "Accumbens": {
+      "displayName": "Nucleus accumbens, core",
+      "labelIds": [101],
+      "colorHex": "#9881E7"
+    },
+    "SubthalamicNucleus": {
+      "displayName": "Subthalamic nucleus (STN)",
+      "labelIds": [315, 316, 321],
+      "colorHex": "#A9A2F9"
+    }
+  },
+  "ventricles": {
+    "LateralVentricle": {
+      "displayName": "Lateral ventricle, anterior horn",
+      "labelIds": [50],
+      "colorHex": "#68B4EF"
+    }
+  },
+  "cranialNerves": {
+    "114": "Optic nerve (CN II)",
+    "161": "Optic chiasm",
+    "208": "Optic tract",
+    "386": "Oculomotor nerve root (CN III)",
+    "535": "Trochlear nerve root (CN IV)",
+    "624": "Facial nerve root (CN VII)"
+  },
+  "brainstemTractIds": [403, 412, 415, 471, 499, 515, 525, 526, 528, 531, 543, 586, 591, 592, 600, 655, 677, 687, 697, 779, 827, 828, 829],
+  "brainstem": {
+    "310": "Substantia nigra, pars reticulata (SNr)",
+    "352": "Substantia nigra, pars compacta (SNc)",
+    "385": "Red nucleus",
+    "401": "Parabrachial pigmented nucleus",
+    "403": "Cerebellothalamic tract",
+    "412": "Fasciculus retroflexus",
+    "414": "Pontine nucleus",
+    "415": "Pontocerebellar tract",
+    "435": "Ventral tegmental area (VTA)",
+    "436": "Interpeduncular nucleus",
+    "447": "Edinger-Westphal nucleus (CN III)",
+    "451": "Interstitial nucleus of Cajal",
+    "464": "Oculomotor nucleus (CN III)",
+    "465": "Periaqueductal gray (PAG)",
+    "468": "Precommissural nucleus",
+    "469": "Interstitial nucleus of posterior commissure",
+    "471": "Decussation of superior cerebellar peduncle",
+    "496": "Pretectal region",
+    "498": "Peripeduncular nucleus",
+    "499": "Medial lemniscus",
+    "507": "Superior colliculus",
+    "515": "Lateral lemniscus",
+    "520": "Trochlear nucleus (CN IV)",
+    "521": "Dorsal raphe nucleus",
+    "525": "Brachium of inferior colliculus",
+    "526": "Brachium of superior colliculus",
+    "527": "Pontine reticular formation",
+    "528": "Medial longitudinal fasciculus",
+    "531": "Superior cerebellar peduncle",
+    "541": "Central nucleus of inferior colliculus",
+    "542": "Parabigeminal nucleus",
+    "543": "Middle cerebellar peduncle",
+    "546": "Lateral parabrachial nucleus",
+    "581": "Medial parabrachial nucleus",
+    "586": "Commissure of inferior colliculus",
+    "589": "Locus coeruleus (LC)",
+    "591": "Central tegmental tract",
+    "592": "Spinal lemniscus in hindbrain",
+    "598": "Dorsal nucleus of lateral lemniscus",
+    "599": "Ventral nucleus of lateral lemniscus",
+    "600": "Mesencephalic trigeminal tract (CN V)",
+    "610": "Central gray of pons",
+    "630": "Trigeminal motor nucleus (CN V)",
+    "645": "Mesencephalic trigeminal nucleus (CN V)",
+    "647": "Nucleus of trapezoid body",
+    "649": "Medial superior olive",
+    "654": "Inferior olive, principal nucleus",
+    "655": "Amiculum of the olive",
+    "659": "Principal sensory trigeminal nucleus (CN V)",
+    "660": "Lateral superior olivary nucleus",
+    "666": "Facial nucleus (CN VII)",
+    "669": "Spinal trigeminal nucleus (CN V)",
+    "671": "Inferior olive, medial nucleus",
+    "677": "Spinal trigeminal tract (CN V)",
+    "682": "Abducens nucleus (CN VI)",
+    "683": "Superior vestibular nucleus (CN VIII)",
+    "685": "Inferior olive, dorsal nucleus",
+    "687": "Solitary tract",
+    "689": "Ventral cochlear nucleus (CN VIII)",
+    "690": "Lateral vestibular nucleus (CN VIII)",
+    "693": "Nucleus ambiguus (CN IX, X)",
+    "694": "Medial vestibular nucleus (CN VIII)",
+    "695": "Medullary reticular formation",
+    "697": "Inferior cerebellar peduncle",
+    "703": "Inferior vestibular nucleus (CN VIII)",
+    "717": "Solitary nucleus (NTS, CN VII, IX, X)",
+    "724": "Hypoglossal nucleus (CN XII)",
+    "725": "Dorsal motor nucleus of vagus (CN X)",
+    "726": "External cuneate nucleus",
+    "731": "Dorsal cochlear nucleus (CN VIII)",
+    "755": "Cuneate nucleus",
+    "756": "Gracile nucleus",
+    "765": "Central gray of medulla oblongata",
+    "771": "Spinal accessory nucleus (CN XI)",
+    "779": "Corticospinal tract",
+    "827": "Parietotemporopontine tract",
+    "828": "Corticonuclear tract",
+    "829": "Frontopontine tract",
+    "844": "Reticular formation and cuneiform area"
+  }
+}

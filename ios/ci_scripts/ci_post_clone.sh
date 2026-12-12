@@ -13,7 +13,7 @@
 # this same script. To upgrade, change both values below together. The checksum is the
 # SHA-256 of xcodegen.zip on the release page. See docs/TESTFLIGHT_SETUP.md.
 #
-# Needs macOS (the XcodeGen release is a macOS binary), curl, unzip and shasum, all of
+# Needs macOS (the XcodeGen release is a macOS binary), curl, unzip, shasum, plutil and python3, all of
 # which Xcode Cloud and the GitHub macOS runners provide. No Homebrew. No secrets.
 
 set -euo pipefail
@@ -60,37 +60,36 @@ case "${reported_version}" in
     ;;
 esac
 
-# Optional build-time staging of pinned CC0 outer-surface atlas (out of Git).
+# Build-time staging of the pinned CC0 atlas (out of Git).
 # Active on Xcode Cloud (CI_XCODE_CLOUD=TRUE) or when STAGE_BRAIN_ATLAS=1.
 # Left disabled on clean PR CI checkouts so ios-ci.yml stays offline and verifies fallback.
-ATLAS_RELEASE_TAG="atlas-surface-v0.1.0"
-ATLAS_USDZ_SHA256="6eb1cb42ba83ca0ccbc7c4fefe0d9fb209b3cb3904d4f7debc9517fee0b4f934"
-ATLAS_MANIFEST_SHA256="946e40aad4d0a28e66c9c45a24d2fade2b1c0ab49d5bf2f9213f78ad7e60c380"
+ATLAS_RELEASE_TAG="atlas-inner-v0.1.0"
+ATLAS_USDZ_SHA256="42f24a9f208d9f98303f5523f50eaa0fbe179213d9cb11dbc11434b0224f2de5"
+ATLAS_MANIFEST_SHA256="4712689ecb360a7be0341268659e7602eaf88dde0a46c9f12e9c09285f33b2bc"
 ATLAS_BASE_URL="https://github.com/rjbarbour/brain-map/releases/download/${ATLAS_RELEASE_TAG}"
 
+stage_atlas=false
 if [ "${CI_XCODE_CLOUD:-}" = "TRUE" ] || [ "${STAGE_BRAIN_ATLAS:-0}" = "1" ]; then
-  if [ -n "${ATLAS_USDZ_SHA256}" ] && [ -n "${ATLAS_MANIFEST_SHA256}" ]; then
-    staged_dir="${ios_dir}/BrainMap/StagedAtlas"
-    mkdir -p "${staged_dir}"
-    echo "Staging CC0 atlas assets (${ATLAS_RELEASE_TAG}) into ios/BrainMap/StagedAtlas/"
-    curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
-      --output "${staged_dir}/BrainSurface.usdz" \
-      "${ATLAS_BASE_URL}/BrainSurface.usdz"
-    curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
-      --output "${staged_dir}/manifest.json" \
-      "${ATLAS_BASE_URL}/manifest.json"
-
-    got_usdz="$(shasum -a 256 "${staged_dir}/BrainSurface.usdz" | awk '{print $1}')"
-    got_manifest="$(shasum -a 256 "${staged_dir}/manifest.json" | awk '{print $1}')"
-    if [ "${got_usdz}" != "${ATLAS_USDZ_SHA256}" ] || [ "${got_manifest}" != "${ATLAS_MANIFEST_SHA256}" ]; then
-      echo "error: staged CC0 atlas checksum mismatch." >&2
-      rm -f "${staged_dir}/BrainSurface.usdz" "${staged_dir}/manifest.json"
-      exit 1
-    fi
-    echo "Staged CC0 atlas checksums verified."
-  else
-    echo "Skipping CC0 atlas staging: release checksums not yet pinned."
+  stage_atlas=true
+  if [[ -z "$ATLAS_RELEASE_TAG" || ! "$ATLAS_USDZ_SHA256" =~ ^[a-f0-9]{64}$ || ! "$ATLAS_MANIFEST_SHA256" =~ ^[a-f0-9]{64}$ ]]; then
+    echo "error: atlas staging requires a release tag and both SHA-256 pins." >&2
+    exit 1
   fi
+  echo "Verifying CC0 atlas assets (${ATLAS_RELEASE_TAG})"
+  for asset in BrainSurface.usdz manifest.json; do
+    curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+      --output "${work_dir}/${asset}" "${ATLAS_BASE_URL}/${asset}"
+  done
+  got_usdz="$(shasum -a 256 "${work_dir}/BrainSurface.usdz" | awk '{print $1}')"
+  got_manifest="$(shasum -a 256 "${work_dir}/manifest.json" | awk '{print $1}')"
+  if [ "$got_usdz" != "$ATLAS_USDZ_SHA256" ] || [ "$got_manifest" != "$ATLAS_MANIFEST_SHA256" ]; then
+    echo "error: CC0 atlas checksum mismatch." >&2
+    exit 1
+  fi
+  staged_dir="${ios_dir}/BrainMap/StagedAtlas"
+  mkdir -p "${staged_dir}"
+  mv "${work_dir}/BrainSurface.usdz" "${work_dir}/manifest.json" "${staged_dir}/"
+  echo "Staged CC0 atlas checksums verified."
 fi
 
 cd "${ios_dir}"
@@ -101,3 +100,25 @@ if [ ! -f "BrainMap.xcodeproj/project.pbxproj" ]; then
   exit 1
 fi
 echo "Generated ios/BrainMap.xcodeproj"
+
+if [ "$stage_atlas" = true ]; then
+  # Follow the app target's resource references. XcodeGen may use paths
+  # relative to a parent group rather than full paths for the file refs.
+  plutil -convert json -o - BrainMap.xcodeproj/project.pbxproj | python3 -c '
+import json, pathlib, sys
+objects = json.load(sys.stdin)["objects"]
+app = next(obj for obj in objects.values()
+           if obj["isa"] == "PBXNativeTarget" and obj["name"] == "BrainMap")
+resources = set()
+for phase_id in app["buildPhases"]:
+    phase = objects[phase_id]
+    if phase["isa"] == "PBXResourcesBuildPhase":
+        for build_id in phase["files"]:
+            ref = objects[objects[build_id]["fileRef"]]
+            resources.add(pathlib.Path(ref.get("path", "")).name)
+missing = {"BrainSurface.usdz", "manifest.json"} - resources
+if missing:
+    sys.exit("error: missing BrainMap resources: " + ", ".join(sorted(missing)))
+print("Both atlas files are in the BrainMap resources build phase.")
+'
+fi

@@ -13,8 +13,7 @@ using namespace metal;
 ///      bits 0..1 -> X mode (0 = off, 1 = discard pos.x > x, 2 = discard pos.x < x)
 ///      bits 2..3 -> Y mode (0 = off, 1 = discard pos.y > y, 2 = discard pos.y < y)
 ///      bits 4..5 -> Z mode (0 = off, 1 = discard pos.z > z, 2 = discard pos.z < z)
-[[visible]]
-void brainClipSurface(realitykit::surface_parameters params)
+inline void clipBrain(realitykit::surface_parameters params)
 {
     float4 clip = params.uniforms().custom_parameter();
     int flags = int(round(clip.w));
@@ -36,7 +35,12 @@ void brainClipSurface(realitykit::surface_parameters params)
             discard_fragment();
         }
     }
+}
 
+[[visible]]
+void brainClipSurface(realitykit::surface_parameters params)
+{
+    clipBrain(params);
     half3 baseColor = half3(params.material_constants().base_color_tint().rgb);
     half roughness = half(params.material_constants().roughness_scale());
     half metallic = half(params.material_constants().metallic_scale());
@@ -52,4 +56,19 @@ void brainClipSurface(realitykit::surface_parameters params)
     params.surface().set_base_color(baseColor);
     params.surface().set_roughness(roughness);
     params.surface().set_metallic(metallic);
+}
+
+// Intel simulators cannot bind all buffers required by RealityKit's lit surface.
+// Keep exactly the same cuts, with a key light computed directly in world space.
+[[visible]]
+void brainClipPreview(realitykit::surface_parameters params)
+{
+    clipBrain(params);
+    float3 normal = normalize(params.geometry().normal());
+    bool inside = dot(normal, params.geometry().view_direction()) < 0;
+    float3 light = normalize(float3(-0.5, 0.8, 1.0));
+    float diffuse = saturate(dot(inside ? -normal : normal, light));
+    half3 color = half3(params.material_constants().base_color_tint().rgb);
+    half shade = half(0.31f + 0.78f * diffuse);
+    params.surface().set_emissive_color(color * shade * (inside ? 0.55h : 1.0h));
 }

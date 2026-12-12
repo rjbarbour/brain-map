@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Headless builder for the simplified 4-part NextBrain CC0 outer-surface USDZ.
+"""Headless builder for the NextBrain CC0 outer surface and optional internal structures.
 
 Converts a single-hemisphere MNI152 RAS+ NIfTI segmentation (or NextBrain 3dAtlas.zip)
 into a clean, watertight, low-poly RealityKit BrainSurface.usdz + manifest.json + qa_report.json.
@@ -11,23 +11,31 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import tempfile
 import zipfile
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
 import nibabel as nib
 import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdShade, UsdUtils, Vt
-from scipy import ndimage
+from scipy import ndimage, sparse
 from skimage.measure import marching_cubes
+
+if __package__:
+    from .inner_masks import inner_masks, source_coverage
+else:
+    from inner_masks import inner_masks, source_coverage
 
 REQUIRED_LICENSE = "CC0-1.0"
 USDZ_FILENAME = "BrainSurface.usdz"
 MANIFEST_FILENAME = "manifest.json"
 QA_FILENAME = "qa_report.json"
+SURFACE_SPEC = Path(__file__).with_name("surface_spec.json")
+INNER_SPEC = Path(__file__).with_name("inner_spec.json")
 
 
 @dataclass
@@ -46,6 +54,39 @@ class MeshData:
     outward_winding: bool
     bounds_mni_min: list[float]
     bounds_mni_max: list[float]
+    label_ids: tuple[int, ...] = ()
+
+    @property
+    def centroid_mni_mm(self) -> list[float]:
+        """Volume centroid of the exported mesh, independent of triangle density."""
+        a, b, c = self.vertices_rk.astype(np.float64)[self.faces].transpose(1, 0, 2)
+        weights = np.einsum("ij,ij->i", a, np.cross(b, c))
+        x, y, z = np.average(a + b + c, weights=weights, axis=0) / 4
+        return [round(float(v) * 1000, 3) for v in (-x, z, y)]
+
+
+def mirror_mesh(left: MeshData, entity_name: str, cfg: dict[str, Any]) -> MeshData:
+    """Reflect across MNI X=0, reversing triangle winding to keep normals outward."""
+    vertices = left.vertices_rk.copy()
+    vertices[:, 0] *= -1
+    faces = left.faces[:, [0, 2, 1]].copy()
+    open_edges, non_manifold, volume = compute_topology_metrics(vertices.astype(np.float64), faces)
+    return replace(
+        left,
+        entity_name=entity_name,
+        display_name=cfg["displayName"],
+        color_hex=cfg["colorHex"],
+        roughness=cfg["roughness"],
+        hemisphere="right",
+        vertices_rk=vertices,
+        faces=faces,
+        normals=compute_vertex_normals(vertices, faces),
+        open_edges=open_edges,
+        non_manifold_edges=non_manifold,
+        outward_winding=volume > 0,
+        bounds_mni_min=[-left.bounds_mni_max[0], *left.bounds_mni_min[1:]],
+        bounds_mni_max=[-left.bounds_mni_min[0], *left.bounds_mni_max[1:]],
+    )
 
 
 def mni_mm_to_realitykit_m(pts_mni_mm: np.ndarray) -> np.ndarray:
@@ -92,27 +133,19 @@ def taubin_smooth(verts: np.ndarray, faces: np.ndarray, iterations: int = 8, lam
     """Volume-preserving Taubin (lambda/mu) mesh smoothing."""
     if iterations <= 0 or len(verts) == 0:
         return verts.copy()
-    n = len(verts)
-    adj: list[set[int]] = [set() for _ in range(n)]
-    for a, b, c in faces:
-        ia, ib, ic = int(a), int(b), int(c)
-        adj[ia].add(ib); adj[ia].add(ic)
-        adj[ib].add(ia); adj[ib].add(ic)
-        adj[ic].add(ia); adj[ic].add(ib)
-
-    nbr_lists = [np.fromiter(s, dtype=np.int32) for s in adj]
+    # Build adjacency once. Sparse multiplication takes the per-vertex neighbor
+    # averages in bulk, including when there are hundreds of internal meshes.
+    src = faces.ravel()
+    dst = faces[:, [1, 2, 0]].ravel()
+    adj = sparse.csr_matrix((np.ones(len(src)), (src, dst)), shape=(len(verts), len(verts)))
+    adj = adj.maximum(adj.T)
+    adj.data.fill(1.0)
+    degree = np.asarray(adj.sum(axis=1))
     v = verts.astype(np.float64, copy=True)
-
-    def laplacian_step(arr: np.ndarray, factor: float) -> np.ndarray:
-        nxt = arr.copy()
-        for i, nbrs in enumerate(nbr_lists):
-            if len(nbrs) > 0:
-                nxt[i] = arr[i] + factor * (arr[nbrs].mean(axis=0) - arr[i])
-        return nxt
-
     for _ in range(iterations):
-        v = laplacian_step(v, lam)
-        v = laplacian_step(v, mu)
+        for factor in (lam, mu):
+            average = np.divide(adj @ v, degree, out=v.copy(), where=degree > 0)
+            v += factor * (average - v)
     return v
 
 
@@ -158,8 +191,12 @@ def extract_watertight_part(
     gaussian_sigma: float,
     taubin_iters: int,
     fill_holes: bool = True,
+    largest_only: bool = True,
+    medial_limit_mm: float | None = None,
 ) -> MeshData:
-    work = keep_largest_component(mask)
+    if not np.any(mask):
+        raise ValueError(f"empty_roi: {entity_name} has no voxels")
+    work = keep_largest_component(mask) if largest_only else mask
     if fill_holes:
         work = ndimage.binary_fill_holes(work)
 
@@ -169,12 +206,25 @@ def extract_watertight_part(
     if gaussian_sigma > 0:
         padded = ndimage.gaussian_filter(padded, sigma=gaussian_sigma)
 
+    if padded.max() <= 0.5:
+        raise ValueError(f"empty_roi: {entity_name} lost during smoothing")
     verts_vox, faces, _, _ = marching_cubes(padded, level=0.5)
     verts_vox = verts_vox - float(pad)
     verts_mni_mm = verts_vox * spacing_mm[None, :] + origin_mni_mm[None, :]
 
     if taubin_iters > 0:
         verts_mni_mm = taubin_smooth(verts_mni_mm, faces, iterations=taubin_iters)
+
+    # Marching cubes extends beyond the last voxel centre. Keep the cortical
+    # hit surfaces apart after smoothing, before mirroring. Compress just the
+    # medial band monotonically so distinct vertices never snap to one plane.
+    if medial_limit_mm is not None:
+        x = verts_mni_mm[:, 0]
+        edge = float(x.max())
+        if edge > medial_limit_mm:
+            start = medial_limit_mm - spacing_mm[0]
+            band = x > start
+            x[band] = start + (x[band] - start) * (medial_limit_mm - start) / (edge - start)
 
     verts_rk = mni_mm_to_realitykit_m(verts_mni_mm)
     faces_i32 = faces.astype(np.int32, copy=True)
@@ -184,6 +234,8 @@ def extract_watertight_part(
         faces_i32 = faces_i32[:, [0, 2, 1]]
         open_edges, non_manifold, signed_vol = compute_topology_metrics(verts_rk, faces_i32)
 
+    if not np.isfinite(signed_vol) or signed_vol <= 0:
+        raise ValueError(f"winding: {entity_name} has no positive volume")
     normals = compute_vertex_normals(verts_rk, faces_i32)
     bmin = [round(float(x), 3) for x in verts_mni_mm.min(axis=0)]
     bmax = [round(float(x), 3) for x in verts_mni_mm.max(axis=0)]
@@ -203,6 +255,7 @@ def extract_watertight_part(
         outward_winding=signed_vol > 0,
         bounds_mni_min=bmin,
         bounds_mni_max=bmax,
+        label_ids=tuple(part_cfg.get("labelIds", [])),
     )
 
 
@@ -303,29 +356,49 @@ def load_nifti_from_source(source_path: Path) -> tuple[nib.Nifti1Image, str | No
     return nib.load(str(source_path)), None
 
 
-def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> dict[str, Any]:
+def build_surface_atlas(
+    source_path: Path,
+    spec_path: Path,
+    out_dir: Path,
+    *,
+    include_inner: bool = False,
+) -> dict[str, Any]:
     spec = json.loads(spec_path.read_text(encoding="utf-8"))
     dataset_cfg = spec["dataset"]
     if dataset_cfg.get("license") != REQUIRED_LICENSE:
         raise ValueError(f"license_hygiene: expected {REQUIRED_LICENSE}, got {dataset_cfg.get('license')!r}")
 
+    inner_spec = json.loads(INNER_SPEC.read_text(encoding="utf-8")) if include_inner else None
+    source_sha = sha256_file(source_path)
+    if (include_inner or source_path.suffix == ".zip") and source_sha != dataset_cfg.get("archiveSha256"):
+        raise ValueError("source_checksum: expected the pinned NextBrain archive")
+
+    if include_inner:
+        pinned = json.loads(SURFACE_SPEC.read_text())["dataset"]
+        if source_path.suffix != ".zip" or dataset_cfg != pinned:
+            raise ValueError("source_checksum: expanded builds require the pinned NextBrain ZIP and provenance")
+
     img, tmp_nii = load_nifti_from_source(source_path)
     try:
         aff = np.asarray(img.affine, dtype=np.float64)
         vox_mm = np.abs(np.diag(aff[:3, :3]))
+        if not np.isfinite(aff).all() or not np.allclose(aff[:3, :3], np.diag(vox_mm)) or np.any(vox_mm <= 0):
+            raise ValueError("Expected positive-diagonal RAS+ affine")
         target_mm = float(spec.get("targetVoxelMm", 2.4))
         strides = np.maximum(1, np.round(target_mm / vox_mm).astype(int))
-
-        raw = np.asarray(img.dataobj[::strides[0], ::strides[1], ::strides[2]])
+        # Only the expanded atlas needs source-resolution voxels. Read them once.
+        if include_inner:
+            full_labels = np.asarray(img.dataobj, dtype=np.uint16)
+            if full_labels.ndim == 4:
+                full_labels = full_labels[..., 0]
+            raw = full_labels[::strides[0], ::strides[1], ::strides[2]]
+        else:
+            raw = np.asarray(img.dataobj[::strides[0], ::strides[1], ::strides[2]])
         if raw.ndim == 4:
             raw = raw[..., 0]
         labels = raw.astype(np.int32)
 
         spacing_mm = vox_mm * strides
-        # Handle axis sign cleanly (NextBrain is positive diagonal RAS+)
-        signs = np.sign(np.diag(aff[:3, :3]))
-        if not np.all(signs > 0):
-            raise ValueError(f"Expected positive-diagonal RAS+ affine, got diagonal {np.diag(aff[:3, :3])}")
         origin_mm = aff[:3, 3].copy()
     finally:
         if tmp_nii and os.path.exists(tmp_nii):
@@ -356,32 +429,13 @@ def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> di
         spacing_mm=spacing_mm,
         entity_name="LeftHemisphere",
         part_cfg=parts_cfg["LeftHemisphere"],
+        medial_limit_mm=-gap_mm,
         gaussian_sigma=sigma,
         taubin_iters=taubin_iters,
     )
 
     # 2. RightHemisphere (exact mirror of LeftHemisphere across MNI x = 0 -> RK x = 0, flipping winding)
-    right_verts = left_mesh.vertices_rk.copy()
-    right_verts[:, 0] = -right_verts[:, 0]
-    right_faces = left_mesh.faces[:, [0, 2, 1]].copy()
-    r_open, r_nonman, r_vol = compute_topology_metrics(right_verts, right_faces)
-    right_normals = compute_vertex_normals(right_verts, right_faces)
-    right_mesh = MeshData(
-        entity_name="RightHemisphere",
-        display_name=parts_cfg["RightHemisphere"]["displayName"],
-        tier=parts_cfg["RightHemisphere"]["tier"],
-        hemisphere=parts_cfg["RightHemisphere"]["hemisphere"],
-        color_hex=parts_cfg["RightHemisphere"]["colorHex"],
-        roughness=float(parts_cfg["RightHemisphere"]["roughness"]),
-        vertices_rk=right_verts,
-        faces=right_faces,
-        normals=right_normals,
-        open_edges=r_open,
-        non_manifold_edges=r_nonman,
-        outward_winding=r_vol > 0,
-        bounds_mni_min=[-left_mesh.bounds_mni_max[0], left_mesh.bounds_mni_min[1], left_mesh.bounds_mni_min[2]],
-        bounds_mni_max=[-left_mesh.bounds_mni_min[0], left_mesh.bounds_mni_max[1], left_mesh.bounds_mni_max[2]],
-    )
+    right_mesh = mirror_mesh(left_mesh, "RightHemisphere", parts_cfg["RightHemisphere"])
 
     # 3. Cerebellum (mirrored bilaterally & fused across x = 0)
     cereb_bilat, sym_x = mirror_single_hemisphere_to_bilateral(cereb_mask, x_coords, spacing_mm[0], bridge_midline=True)
@@ -409,6 +463,29 @@ def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> di
     )
 
     meshes = [left_mesh, right_mesh, cereb_mesh, stem_mesh]
+    exterior_triangles = sum(len(m.faces) for m in meshes)
+    max_triangles = min(35000, int(spec["maxTotalTriangles"]))
+    if exterior_triangles > max_triangles:
+        raise ValueError("triangle_budget: outer surface exceeds its own budget")
+    if include_inner:
+        max_triangles = min(300000, int(inner_spec["maxTotalTriangles"]))
+        boxes = ndimage.find_objects(full_labels.T)
+        coverage = source_coverage(source_path, inner_spec, boxes)
+        coverage["sampling"] = {}
+        for name, cfg, mask, origin, spacing in inner_masks(full_labels, origin_mm, vox_mm, inner_spec, boxes=boxes):
+            coverage["sampling"].update(cfg["sampling"])
+            midline = cfg["hemisphere"] == "midline"
+            part = extract_watertight_part(
+                mask, origin, spacing, name if midline else "Left" + name,
+                {**cfg, "displayName": cfg["displayName"] if midline else "Left " + cfg["displayName"]},
+                gaussian_sigma=cfg["gaussianSigma"],
+                taubin_iters=2,
+                fill_holes=False,
+                largest_only=False,
+            )
+            meshes.append(part)
+            if not midline:
+                meshes.append(mirror_mesh(part, "Right" + name, {**cfg, "displayName": "Right " + cfg["displayName"]}))
     out_dir.mkdir(parents=True, exist_ok=True)
     usdz_path = out_dir / USDZ_FILENAME
     write_usdz(meshes, usdz_path)
@@ -420,10 +497,10 @@ def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> di
     manifest = {
         "schemaVersion": spec["schemaVersion"],
         "dataset": {
-            "name": dataset_cfg["name"],
+            "name": "NextBrain" if include_inner else dataset_cfg["name"],
             "doi": dataset_cfg["doi"],
             "license": dataset_cfg["license"],
-            "archiveSha256": dataset_cfg.get("archiveSha256", sha256_file(source_path)),
+            "archiveSha256": source_sha,
         },
         "boundsMniMm": {"min": all_min, "max": all_max},
         "totalTriangles": total_tris,
@@ -435,6 +512,8 @@ def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> di
                 "tier": m.tier,
                 "hemisphere": m.hemisphere,
                 "triangleCount": int(len(m.faces)),
+                "centroidMniMm": m.centroid_mni_mm,
+                **({"sourceLabelIds": list(m.label_ids)} if m.label_ids else {}),
                 "colorHex": m.color_hex,
                 "license": REQUIRED_LICENSE,
             }
@@ -444,12 +523,16 @@ def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> di
     (out_dir / MANIFEST_FILENAME).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
     qa_report = {
+        "archiveSha256": source_sha,
+        "exteriorTriangles": exterior_triangles,
+        "manifestBytes": (out_dir / MANIFEST_FILENAME).stat().st_size,
+        **({"sourceCoverage": coverage} if include_inner else {}),
         "usdzFile": USDZ_FILENAME,
         "usdzBytes": usdz_path.stat().st_size,
         "usdzSha256": sha256_file(usdz_path),
         "manifestSha256": sha256_file(out_dir / MANIFEST_FILENAME),
         "totalTriangles": total_tris,
-        "maxTotalTriangles": int(spec["maxTotalTriangles"]),
+        "maxTotalTriangles": max_triangles,
         "parts": [
             {
                 "entityName": m.entity_name,
@@ -464,8 +547,17 @@ def build_surface_atlas(source_path: Path, spec_path: Path, out_dir: Path) -> di
         ],
     }
     (out_dir / QA_FILENAME).write_text(json.dumps(qa_report, indent=2) + "\n", encoding="utf-8")
-    validate_atlas_dir(out_dir, max_triangles=int(spec["maxTotalTriangles"]))
+    validate_atlas_dir(out_dir, max_triangles=max_triangles)
     return qa_report
+
+
+def _bounds(record: dict[str, Any]) -> np.ndarray:
+    bounds = record.get("boundsMniMm", {})
+    values = np.asarray([bounds.get("min"), bounds.get("max")])
+    if (values.shape != (2, 3) or values.dtype.kind not in "iuf" or not np.isfinite(values).all()
+            or np.any(values[0] >= values[1])):
+        raise ValueError("bounds: expected finite, strictly ordered MNI coordinates")
+    return values
 
 
 def validate_atlas_dir(dist_dir: Path, max_triangles: int = 35000) -> dict[str, Any]:
@@ -481,12 +573,13 @@ def validate_atlas_dir(dist_dir: Path, max_triangles: int = 35000) -> dict[str, 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     qa = json.loads(qa_path.read_text(encoding="utf-8"))
 
-    if not str(manifest.get("schemaVersion", "")).startswith("1."):
+    if not re.fullmatch(r"1\.\d+\.\d+", str(manifest.get("schemaVersion", ""))):
         raise ValueError(f"schema_version: unsupported {manifest.get('schemaVersion')!r}")
 
     if manifest.get("dataset", {}).get("license") != REQUIRED_LICENSE:
         raise ValueError(f"license_hygiene: dataset license must be {REQUIRED_LICENSE}")
 
+    atlas_min, atlas_max = _bounds(manifest)
     structures = manifest.get("structures", [])
     if len(structures) < 4:
         raise ValueError(f"structure_count: expected >= 4 outer parts, found {len(structures)}")
@@ -495,44 +588,157 @@ def validate_atlas_dir(dist_dir: Path, max_triangles: int = 35000) -> dict[str, 
         if s.get("license") != REQUIRED_LICENSE:
             raise ValueError(f"license_hygiene: structure {s.get('id')} has license {s.get('license')!r}")
 
-    total_tris = int(manifest.get("totalTriangles", 0))
+        if (s.get("id") != s.get("entityName") or not s.get("entityName")
+                or not s.get("displayName", "").strip() or not s.get("tier", "").strip()
+                or s.get("hemisphere") not in ("left", "right", "midline")):
+            raise ValueError("structure_names: invalid ID, name, tier or hemisphere")
+        if type(s.get("triangleCount")) is not int or s["triangleCount"] <= 0:
+            raise ValueError("triangle_count: each mesh must have triangles")
+
+    total_tris = manifest.get("totalTriangles")
+    if type(total_tris) is not int:
+        raise ValueError("triangle_count: expected an integer")
+    max_triangles = min(max_triangles, 300000)
     if total_tris <= 0 or total_tris > max_triangles:
         raise ValueError(f"triangle_budget: totalTriangles={total_tris} exceeds limit {max_triangles}")
 
-    for part in qa.get("parts", []):
+    parts = qa.get("parts", [])
+    part_by_name = {part["entityName"]: part for part in parts}
+    names = {s["entityName"] for s in structures}
+    if len(names) != len(structures) or len(parts) != len(names) or names != set(part_by_name):
+        raise ValueError("structure_names: expected one unique QA record per entity")
+    if total_tris != qa.get("totalTriangles") or total_tris != sum(s["triangleCount"] for s in structures):
+        raise ValueError("triangle_count: manifest and QA totals disagree")
+
+    surface = json.loads(SURFACE_SPEC.read_text())
+    exterior = surface["parts"]
+    if exterior.keys() - names:
+        raise ValueError("structure_names: missing exterior mesh")
+    outer_count = sum(s["triangleCount"] for s in structures if s["entityName"] in exterior)
+    if outer_count > 35000 or outer_count != qa.get("exteriorTriangles", outer_count):
+        raise ValueError("triangle_budget: invalid exterior triangle count")
+    coverage = qa.get("sourceCoverage", {})
+    if names - exterior.keys() or coverage:
+        dataset = manifest["dataset"]
+        if (dataset != {**surface["dataset"], "name": "NextBrain"}
+                or dataset["archiveSha256"] != qa.get("archiveSha256")):
+            raise ValueError("source_checksum: expected pinned provenance")
+        actual = defaultdict(list)
+        for s in structures:
+            if s["entityName"] in exterior:
+                continue
+            if not isinstance(s.get("sourceLabelIds"), list) or not s["sourceLabelIds"]:
+                raise ValueError("source_coverage: missing labels")
+            for label in s["sourceLabelIds"]:
+                if type(label) is not int or label <= 0:
+                    raise ValueError("source_coverage: invalid source ID")
+                actual[str(label)].append(s["entityName"])
+        expected = {i: row["entities"] for i, row in coverage.get("labels", {}).items()}
+        if not actual or actual != expected or len(actual) != coverage.get("sourceLabelCount"):
+            raise ValueError("source_coverage: intended and exported labels disagree")
+        sampling = coverage.get("sampling", {})
+        if sampling.keys() != actual.keys() or any(
+            not 0 < row["aboveThresholdVoxels"] <= row["retainedVoxels"] <= row["sampledVoxels"]
+            for row in sampling.values()
+        ):
+            raise ValueError("source_coverage: missing sampled or retained source labels")
+
+    for part in parts:
         if part["openEdges"] != 0 or part["nonManifoldEdges"] != 0:
             raise ValueError(
                 f"watertightness: {part['entityName']} has openEdges={part['openEdges']}, "
                 f"nonManifoldEdges={part['nonManifoldEdges']}"
             )
-        if not part["outwardWinding"]:
+        if part["outwardWinding"] is not True:
             raise ValueError(f"winding: {part['entityName']} has inward face winding")
+
+    records = {s["entityName"]: s for s in structures}
+    for name, s in records.items():
+        if name in exterior and any(s[k] != exterior[name][k] for k in ("tier", "hemisphere")):
+            raise ValueError(f"structure_names: incorrect exterior metadata for {name}")
+        low, high = _bounds(part_by_name[name])
+        if np.any(low < atlas_min) or np.any(high > atlas_max):
+            raise ValueError(f"bounds: {name} extends outside atlas")
+        # Older surface manifests omitted centroids.
+        if "centroidMniMm" in s or len(structures) > 4:
+            center = np.asarray(s.get("centroidMniMm"))
+            if (center.shape != (3,) or center.dtype.kind not in "iuf" or not np.isfinite(center).all()
+                    or np.any(center < low) or np.any(center > high)):
+                raise ValueError(f"centroid: {name} is outside its MNI bounds")
+            if name not in exterior:
+                side = "left" if name.startswith("Left") else "right" if name.startswith("Right") else "midline"
+                if s["hemisphere"] != side or (side == "midline" and not low[0] < 0 < high[0]):
+                    raise ValueError(f"orientation: incorrect hemisphere or midline bounds for {name}")
+                if side == "left":
+                    right = records["Right" + name[4:]].get("centroidMniMm")
+                    if center[0] >= 0 or right is None or not np.allclose(right, center * [-1, 1, 1], atol=0.001):
+                        raise ValueError(f"centroid: {name} is not mirrored across MNI x=0")
+
+    if sha256_file(usdz_path) != qa.get("usdzSha256") or sha256_file(manifest_path) != qa.get("manifestSha256"):
+        raise ValueError("checksum: packaged atlas and QA hashes disagree")
+
+    if (qa.get("usdzBytes") != usdz_path.stat().st_size
+            or qa.get("manifestBytes", manifest_path.stat().st_size) != manifest_path.stat().st_size):
+        raise ValueError("size: packaged atlas and QA sizes disagree")
 
     # Verify Pixar OpenUSD can open the packaged .usdz and find every entity mesh
     stage = Usd.Stage.Open(str(usdz_path))
     if stage is None:
         raise RuntimeError(f"usd_open: failed to open {usdz_path}")
+    if UsdGeom.GetStageUpAxis(stage) != UsdGeom.Tokens.y or UsdGeom.GetStageMetersPerUnit(stage) != 1.0:
+        raise ValueError("orientation: expected Y-up meters")
+    paths = {str(p.GetPath()) for p in stage.Traverse() if p.IsA(UsdGeom.Mesh)}
+    if paths != {f"/BrainAtlasRoot/{name}" for name in names}:
+        raise ValueError("usd_hierarchy: unexpected or missing meshes")
     for s in structures:
         prim = stage.GetPrimAtPath(f"/BrainAtlasRoot/{s['entityName']}")
-        if not prim.IsValid():
+        if not prim.IsValid() or not prim.IsA(UsdGeom.Mesh):
             raise ValueError(f"usd_hierarchy: missing prim /BrainAtlasRoot/{s['entityName']}")
+        mesh = UsdGeom.Mesh(prim)
+        counts = np.asarray(mesh.GetFaceVertexCountsAttr().Get())
+        if np.any(counts != 3) or mesh.GetOrientationAttr().Get() != UsdGeom.Tokens.rightHanded:
+            raise ValueError("orientation: expected right-handed triangles")
+        count = len(counts)
+        if count != s["triangleCount"] or count != part_by_name[s["entityName"]]["triangles"]:
+            raise ValueError(f"triangle_count: {s['entityName']} has {count} faces")
+
+        vertices = np.asarray(mesh.GetPointsAttr().Get(), dtype=np.float64)
+        faces = np.asarray(mesh.GetFaceVertexIndicesAttr().Get()).reshape(-1, 3)
+        if len(faces) != count or np.any(faces < 0) or np.any(faces >= len(vertices)):
+            raise ValueError("triangle_count: invalid face indices")
+        opened, non_manifold, volume = compute_topology_metrics(vertices, faces)
+        if opened or non_manifold or not volume > 0:
+            raise ValueError(f"watertightness or winding: {s['entityName']} failed packaged geometry checks")
+        mni = vertices[:, [0, 2, 1]] * [-1000, 1000, 1000]
+        actual_bounds = [mni.min(axis=0), mni.max(axis=0)]
+        # Verify actual exported points, not rounded QA bounds.
+        if s["entityName"] in ("LeftHemisphere", "RightHemisphere"):
+            side = -1 if s["entityName"] == "LeftHemisphere" else 1
+            if np.min(side * mni[:, 0]) < float(surface["midlineGapMm"]) - 1e-5:
+                raise ValueError(f"cortical_gap: {s['entityName']} crosses the medial limit")
+        if not np.allclose(actual_bounds, _bounds(part_by_name[s["entityName"]]), atol=0.00051, rtol=0):
+            raise ValueError(f"bounds: packaged points disagree for {s['entityName']}")
 
     return qa
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Build simplified 4-part NextBrain CC0 USDZ surface atlas.")
+    parser = argparse.ArgumentParser(description="Build the NextBrain CC0 USDZ atlas with optional interior structures.")
     parser.add_argument("--source", type=Path, required=True, help="Path to NextBrain 3dAtlas.zip or NIfTI .nii.gz")
     parser.add_argument(
         "--spec",
         type=Path,
-        default=Path(__file__).with_name("surface_spec.json"),
+        default=SURFACE_SPEC,
         help="Path to surface_spec.json",
     )
     parser.add_argument("--out", type=Path, required=True, help="Output directory (must stay gitignored)")
+    parser.add_argument(
+        "--include-inner", action="store_true",
+        help="Include deep forebrain, ventricular, internal brainstem and cranial nerve structures from the pinned archive",
+    )
     args = parser.parse_args(argv)
 
-    qa = build_surface_atlas(args.source, args.spec, args.out)
+    qa = build_surface_atlas(args.source, args.spec, args.out, include_inner=args.include_inner)
     print(json.dumps(qa, indent=2))
     return 0
 

@@ -6,56 +6,27 @@ struct ContentView: View {
     @State private var camera = BrainCameraState()
     @State private var clipState = ClipPlaneState()
     @State private var showSliceDrawer = false
-    @State private var stagedAtlasRoot: Entity?
-    @State private var atlasBadge: String = "Loading…"
+    @State private var scene: AtlasScene?
+    @State private var layers = AtlasLayers()
 
     var body: some View {
-        let targetRotation = camera.rotation
-        let targetScale = camera.effectiveScale
-        let targetClipUniform = clipState.shaderUniform
-
         ZStack {
-            RealityView { content in
-                content.camera = .virtual
-                let brain = BrainMapScene.makeBrainEntity()
-                ClipMaterialController.applyClipMaterials(
-                    to: brain,
-                    manifest: nil,
-                    uniform: targetClipUniform
-                )
-                brain.position = SIMD3<Float>(0, 0, -0.42)
-                brain.transform.rotation = targetRotation
-                brain.scale = SIMD3<Float>(repeating: targetScale)
-                content.add(brain)
-                content.add(BrainMapScene.makeLightingRig())
-            } update: { content in
-                if let staged = stagedAtlasRoot {
-                    let existing = content.entities.first(where: { $0.name == "BrainRoot" })
-                    if existing !== staged {
-                        existing?.removeFromParent()
-                        staged.position = SIMD3<Float>(0, 0, -0.42)
-                        content.add(staged)
+            if let scene {
+                GeometryReader { proxy in
+                    RealityView { content in
+                        content.camera = .virtual
+                        content.add(scene.lens)
+                        content.add(scene.root)
+                        content.add(BrainMapScene.makeLightingRig())
+                    } update: { _ in
+                        scene.lens.camera.fieldOfViewOrientation =
+                            proxy.size.width < proxy.size.height ? .horizontal : .vertical
+                        scene.update(camera: camera, clip: clipState, layers: layers)
                     }
                 }
-                if let brain = content.entities.first(where: { $0.name == "BrainRoot" }) {
-                    brain.transform.rotation = targetRotation
-                    brain.scale = SIMD3<Float>(repeating: targetScale)
-                    ClipMaterialController.updateUniform(targetClipUniform, on: brain)
-                }
-            }
-            .ignoresSafeArea()
-            .task {
-                let result = await AtlasLoader.load()
-                atlasBadge = result.sourceBadge
-                if case .loaded(let root, let manifest) = result {
-                    clipState.updateBounds(manifest.boundsMniMm)
-                    ClipMaterialController.applyClipMaterials(
-                        to: root,
-                        manifest: manifest,
-                        uniform: clipState.shaderUniform
-                    )
-                    stagedAtlasRoot = root
-                }
+                .ignoresSafeArea()
+            } else {
+                ProgressView("Loading atlas…")
             }
 
             // Dedicated transparent gesture layer above RealityView so touches are never swallowed
@@ -98,10 +69,10 @@ struct ContentView: View {
                             .padding(.vertical, 3)
                             .background(.ultraThinMaterial, in: Capsule())
                     }
-                    Text(atlasBadge)
+                    Text(scene?.sourceBadge ?? "")
                         .font(.caption2.weight(.medium))
                         .foregroundStyle(.secondary)
-                    Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", targetScale))
+                    Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", camera.effectiveScale))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -109,6 +80,17 @@ struct ContentView: View {
                 .padding(.horizontal)
 
                 Spacer()
+
+                if scene?.manifest?.hasInterior == true {
+                    Button {
+                        layers.toggleExterior()
+                    } label: {
+                        Label(layers.exteriorHidden ? "Show exterior" : "Hide exterior",
+                              systemImage: layers.exteriorHidden ? "eye" : "eye.slash")
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityHint("Toggles the cerebral hemispheres, cerebellum and brainstem shell")
+                }
 
                 if showSliceDrawer {
                     ClipControlsView(clipState: $clipState)
@@ -143,6 +125,15 @@ struct ContentView: View {
                 .background(.ultraThinMaterial, in: Capsule())
                 .padding(.bottom, 20)
             }
+        }
+        .task {
+            guard scene == nil else { return }
+            let result = await AtlasLoader.load()
+            guard !Task.isCancelled else { return }
+            if case let .loaded(_, manifest) = result {
+                clipState.updateBounds(manifest.boundsMniMm)
+            }
+            scene = AtlasScene(result: result, clip: clipState)
         }
     }
 }

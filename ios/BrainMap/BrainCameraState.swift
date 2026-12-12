@@ -11,7 +11,7 @@ enum CameraPreset: String, CaseIterable, Identifiable, Equatable, Sendable {
     var yaw: Float {
         switch self {
         case .front: return 0.0
-        case .left: return Float.pi / 2.0
+        case .left: return -Float.pi / 2.0  // MNI left maps to RealityKit +X.
         case .top: return 0.0
         case .reset: return 0.45
         }

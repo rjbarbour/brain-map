@@ -5,10 +5,18 @@ import simd
 
 @MainActor
 enum ClipMaterialController {
-    private static var cachedSurfaceShader: CustomMaterial.SurfaceShader?
+    #if targetEnvironment(simulator) && arch(x86_64)
+    private static let shaderName = "brainClipPreview"
+    private static let lighting: CustomMaterial.LightingModel = .unlit
+    #else
+    private static let shaderName = "brainClipSurface"
+    private static let lighting: CustomMaterial.LightingModel = .lit
+    #endif
 
-    private static func makeSurfaceShader() -> CustomMaterial.SurfaceShader? {
-        if let cached = cachedSurfaceShader {
+    private static var template: CustomMaterial?
+
+    private static func materialTemplate() -> CustomMaterial? {
+        if let cached = template {
             return cached
         }
         guard let device = MTLCreateSystemDefaultDevice(),
@@ -16,9 +24,9 @@ enum ClipMaterialController {
         else {
             return nil
         }
-        let shader = CustomMaterial.SurfaceShader(named: "brainClipSurface", in: library)
-        cachedSurfaceShader = shader
-        return shader
+        let shader = CustomMaterial.SurfaceShader(named: shaderName, in: library)
+        template = try? CustomMaterial(surfaceShader: shader, lightingModel: lighting)
+        return template
     }
 
     /// Replaces materials on all descendant `ModelEntity` nodes with clipping-enabled `CustomMaterial`
@@ -28,18 +36,17 @@ enum ClipMaterialController {
         manifest: AtlasManifest?,
         uniform: SIMD4<Float>
     ) {
-        guard let shader = makeSurfaceShader() else { return }
+        guard let material = materialTemplate() else { return }
         let manifestByName: [String: AtlasStructureRecord] = Dictionary(
             uniqueKeysWithValues: (manifest?.structures ?? []).map { ($0.entityName, $0) }
         )
-        applyRecursive(entity: root, shader: shader, manifestByName: manifestByName, uniform: uniform)
+        applyRecursive(entity: root, material: material, manifestByName: manifestByName, uniform: uniform)
     }
 
     /// Updates the clipping uniform in place on all descendant `CustomMaterial` instances
     /// without rebuilding shader pipelines during slider drags.
     static func updateUniform(_ uniform: SIMD4<Float>, on root: Entity) {
-        if let modelEntity = root as? ModelEntity,
-           var modelComponent = modelEntity.model {
+        if var modelComponent = root.components[ModelComponent.self] {
             var changed = false
             for idx in modelComponent.materials.indices {
                 if var customMat = modelComponent.materials[idx] as? CustomMaterial {
@@ -51,7 +58,7 @@ enum ClipMaterialController {
                 }
             }
             if changed {
-                modelEntity.model = modelComponent
+                root.components.set(modelComponent)
             }
         }
         for child in root.children {
@@ -61,13 +68,12 @@ enum ClipMaterialController {
 
     private static func applyRecursive(
         entity: Entity,
-        shader: CustomMaterial.SurfaceShader,
+        material: CustomMaterial,
         manifestByName: [String: AtlasStructureRecord],
         uniform: SIMD4<Float>
     ) {
-        if let modelEntity = entity as? ModelEntity,
-           var modelComponent = modelEntity.model {
-            let record = manifestByName[modelEntity.name]
+        if var modelComponent = entity.components[ModelComponent.self] {
+            let record = manifestByName[entity.name]
             let existingPBR = modelComponent.materials.first as? PhysicallyBasedMaterial
 
             let tint: UIColor
@@ -90,23 +96,18 @@ enum ClipMaterialController {
                 roughnessValue = 0.62
             }
 
-            if var customMaterial = try? CustomMaterial(
-                surfaceShader: shader,
-                geometryModifier: nil,
-                lightingModel: .lit
-            ) {
-                customMaterial.baseColor = .init(tint: tint)
-                customMaterial.roughness = .init(floatLiteral: roughnessValue)
-                customMaterial.metallic = .init(floatLiteral: 0.0)
-                customMaterial.faceCulling = .none
-                customMaterial.custom.value = uniform
-                modelComponent.materials = [customMaterial]
-                modelEntity.model = modelComponent
-            }
+            var customMaterial = material
+            customMaterial.baseColor = .init(tint: tint)
+            customMaterial.roughness = .init(floatLiteral: roughnessValue)
+            customMaterial.metallic = .init(floatLiteral: 0.0)
+            customMaterial.faceCulling = .none
+            customMaterial.custom.value = uniform
+            modelComponent.materials = [customMaterial]
+            entity.components.set(modelComponent)
         }
 
         for child in entity.children {
-            applyRecursive(entity: child, shader: shader, manifestByName: manifestByName, uniform: uniform)
+            applyRecursive(entity: child, material: material, manifestByName: manifestByName, uniform: uniform)
         }
     }
 }
