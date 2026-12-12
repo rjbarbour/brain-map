@@ -3,6 +3,14 @@ import simd
 
 @MainActor
 enum ExteriorLabelSampling {
+    /// Scene handoff for each record: project the barycentre of each nondegenerate
+    /// retained triangle fragment in front of the camera into workspace points.
+    /// Among points inside the viewport, choose the one nearest the centre of
+    /// their bounding rectangle, then the distinct point farthest from the first
+    /// if available. Break distance ties by mesh, part, triangle and fragment
+    /// order. The rectangle centre itself is never treated as a surface hit.
+    /// Call this separately for primary then alternate, preserving that order.
+    ///
     /// Use one displayed update for the projected point, shifted tap ray, clipped
     /// evidence and effective record opacity. The scene must independently confirm
     /// that the candidate is rendered at this point and discard stale updates.
