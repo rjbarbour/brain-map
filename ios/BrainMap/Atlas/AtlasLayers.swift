@@ -3,7 +3,7 @@ import UIKit
 import simd
 
 struct AtlasLayers: Equatable {
-    static let outerTiers = ["cortex", "cerebellum", "brainstem_shell"]
+    static let outerTiers = AtlasManifest.outerTiers
     private(set) var opacity: [String: Float] = [:]
     fileprivate private(set) var hiddenByExteriorToggle = false
 
