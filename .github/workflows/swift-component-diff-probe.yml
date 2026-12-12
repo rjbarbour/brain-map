@@ -38,7 +38,7 @@ jobs:
 
           # Pilot only when all three candidate pins are empty.
           issue, pr = 148, 165
-          head = "1f435b54254bef4dfb848df6f0d2a0ef8ec31ac7"
+          head = "39c8ef8fb4e808e306a93d8a6e2899f0f37a9801"
           base = "b1ddc7336d208abf612bc32c835c7c1ecc2b404b"
 
           control = ".github/workflows/swift-component-diff-probe.yml"
