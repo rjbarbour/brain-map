@@ -192,6 +192,7 @@ def extract_watertight_part(
     taubin_iters: int,
     fill_holes: bool = True,
     largest_only: bool = True,
+    medial_limit_mm: float | None = None,
 ) -> MeshData:
     if not np.any(mask):
         raise ValueError(f"empty_roi: {entity_name} has no voxels")
@@ -213,6 +214,17 @@ def extract_watertight_part(
 
     if taubin_iters > 0:
         verts_mni_mm = taubin_smooth(verts_mni_mm, faces, iterations=taubin_iters)
+
+    # Marching cubes extends beyond the last voxel centre. Keep the cortical
+    # hit surfaces apart after smoothing, before mirroring. Compress just the
+    # medial band monotonically so distinct vertices never snap to one plane.
+    if medial_limit_mm is not None:
+        x = verts_mni_mm[:, 0]
+        edge = float(x.max())
+        if edge > medial_limit_mm:
+            start = medial_limit_mm - spacing_mm[0]
+            band = x > start
+            x[band] = start + (x[band] - start) * (medial_limit_mm - start) / (edge - start)
 
     verts_rk = mni_mm_to_realitykit_m(verts_mni_mm)
     faces_i32 = faces.astype(np.int32, copy=True)
@@ -417,6 +429,7 @@ def build_surface_atlas(
         spacing_mm=spacing_mm,
         entity_name="LeftHemisphere",
         part_cfg=parts_cfg["LeftHemisphere"],
+        medial_limit_mm=-gap_mm,
         gaussian_sigma=sigma,
         taubin_iters=taubin_iters,
     )
@@ -599,7 +612,7 @@ def validate_atlas_dir(dist_dir: Path, max_triangles: int = 35000) -> dict[str, 
 
     surface = json.loads(SURFACE_SPEC.read_text())
     exterior = surface["parts"]
-    if not exterior.keys().issubset(names):
+    if exterior.keys() - names:
         raise ValueError("structure_names: missing exterior mesh")
     outer_count = sum(s["triangleCount"] for s in structures if s["entityName"] in exterior)
     if outer_count > 35000 or outer_count != qa.get("exteriorTriangles", outer_count):
@@ -698,6 +711,11 @@ def validate_atlas_dir(dist_dir: Path, max_triangles: int = 35000) -> dict[str, 
             raise ValueError(f"watertightness or winding: {s['entityName']} failed packaged geometry checks")
         mni = vertices[:, [0, 2, 1]] * [-1000, 1000, 1000]
         actual_bounds = [mni.min(axis=0), mni.max(axis=0)]
+        # Verify actual exported points, not rounded QA bounds.
+        if s["entityName"] in ("LeftHemisphere", "RightHemisphere"):
+            side = -1 if s["entityName"] == "LeftHemisphere" else 1
+            if np.min(side * mni[:, 0]) < float(surface["midlineGapMm"]) - 1e-5:
+                raise ValueError(f"cortical_gap: {s['entityName']} crosses the medial limit")
         if not np.allclose(actual_bounds, _bounds(part_by_name[s["entityName"]]), atol=0.00051, rtol=0):
             raise ValueError(f"bounds: packaged points disagree for {s['entityName']}")
 

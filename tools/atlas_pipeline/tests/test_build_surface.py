@@ -371,3 +371,55 @@ def test_group_sampling_retains_rare_ids_through_filtering(conflicting_offsets: 
         "sampledVoxels": 1, "retainedVoxels": 1, "aboveThresholdVoxels": 1,
     }
     assert cfg["gaussianSigma"] == 0.4
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+def test_cortical_pick_after_sagittal_cut(side):
+    """A ray from the discarded half must hit the retained hemisphere first."""
+    from tools.atlas_pipeline.build_surface import extract_watertight_part, mirror_mesh
+
+    spec = json.loads(Path("tools/atlas_pipeline/surface_spec.json").read_text())
+    gap = spec["midlineGapMm"]
+    parts = spec["parts"]
+
+    def pair(limit):
+        # 4 mm voxels centred at x=-17 through -1 have a medial face at +1 mm.
+        left = extract_watertight_part(
+            np.ones((5, 5, 5), dtype=bool), np.array([-17, -8, -8]), np.full(3, 4.0),
+            "LeftHemisphere", parts["LeftHemisphere"], gaussian_sigma=0, taubin_iters=0,
+            medial_limit_mm=limit,
+        )
+        return left, mirror_mesh(left, "RightHemisphere", parts["RightHemisphere"])
+
+    def pick(meshes):
+        # Two-sided Möller–Trumbore, exactly as AtlasRay. RK.x = -MNI.x / 1000.
+        # Cast into the retained side through the flat wall, away from triangle edges.
+        origin = np.array([side * 0.10, 0.0007, 0.0019])
+        direction = np.array([-side, 0., 0.])
+        hits = []
+        for mesh in meshes:
+            a, b, c = mesh.vertices_rk.astype(float)[mesh.faces].transpose(1, 0, 2)
+            h = np.cross(direction, c - a)
+            det = np.sum((b - a) * h, axis=1)
+            q = np.cross(origin - a, b - a)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                u = np.sum((origin - a) * h, axis=1) / det
+                v = (q @ direction) / det
+                t = np.sum((c - a) * q, axis=1) / det
+            x = origin[0] + t * direction[0]
+            keep = (det != 0) & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0) & (side * x <= 0)
+            if keep.any():
+                hits.append((t[keep].min(), mesh.hemisphere))
+        return min(hits)
+
+    expected = "left" if side < 0 else "right"
+    wrong = "right" if side < 0 else "left"
+    distance, hit = pick(pair(None))
+    assert hit == wrong and distance == pytest.approx(0.101)
+    fixed = pair(-gap)
+    distance, hit = pick(fixed)
+    assert hit == expected and distance == pytest.approx(0.10 + gap / 1000)
+    for mesh in fixed:
+        assert mesh.open_edges == mesh.non_manifold_edges == 0 and mesh.outward_winding
+        assert np.min(np.abs(mesh.vertices_rk[:, 0])) == pytest.approx(gap / 1000)
+        assert np.max(np.abs(mesh.vertices_rk[:, 0])) == pytest.approx(0.019)
