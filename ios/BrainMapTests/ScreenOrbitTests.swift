@@ -1,4 +1,5 @@
 import Foundation
+import RealityKit
 import XCTest
 import simd
 @testable import BrainMap
@@ -162,6 +163,81 @@ final class ScreenOrbitTests: XCTestCase {
                 XCTAssertEqual(start.effectiveScale, 1, accuracy: 1e-5, view)
                 var live = start
                 checkSample(&live, at: Point(20, 0), from: start, turn: yawTurn(0.24), pitch: pitch, view)
+            }
+        }
+    }
+
+    func testFitRejectsNonfiniteDragAndOrbitResumesFromLastValidSample() {
+        var first = BrainCameraState(preset: .left)
+        drag(&first, to: Point(20, 0))
+        var uninterrupted = first
+        drag(&uninterrupted, to: Point(20, 20))
+
+        for invalid in [Point(.infinity, 5), Point(10, .infinity)] {
+            var interrupted = first
+            drag(&interrupted, to: invalid)
+            XCTAssertNil(InspectionFit(center: near, extents: Vector(repeating: 0.04), camera: interrupted))
+            drag(&interrupted, to: Point(20, 20))
+            assertPose(interrupted, matches: uninterrupted, "resuming after \(invalid)")
+            XCTAssertNotNil(InspectionFit(center: near, extents: Vector(repeating: 0.04), camera: interrupted))
+        }
+    }
+
+    @MainActor
+    func testFitAndPickingFollowTheDisplayedLandmarkFromLeft() async throws {
+        let manifest = try AtlasManifest.decode(from: Data("""
+        {
+          "schemaVersion":"1.0.0",
+          "dataset":{"name":"Test","doi":"test","license":"CC0-1.0","archiveSha256":"fixture"},
+          "boundsMniMm":{"min":[-50,-50,-50],"max":[50,50,50]},
+          "totalTriangles":12,
+          "structures":[{"id":"target","entityName":"Box","displayName":"Box","tier":"cortex",
+                         "hemisphere":"left","triangleCount":12,"colorHex":"#FFFFFF","license":"CC0-1.0"}]
+        }
+        """.utf8))
+        let pivot = Vector(0.01, -0.02, 0.03)
+        let root = Entity()
+        let box = ModelEntity(mesh: .generateBox(size: 0.002))
+        box.position = pivot + Vector(0.015, 0, 0)
+        root.addChild(box)
+        let picker = AtlasPicker(nodes: ["Box": box], manifest: manifest)
+
+        var live = BrainCameraState(preset: .left)
+        live.updateMagnification(1.5)
+        drag(&live, to: Point(0, 20))
+        var released = live
+        released.commitDrag()
+        let expected = pitchTurn(0.24) * yawTurn(-Float.pi / 2)
+        // Left puts the box on +Z relative to the pivot. Predict both rays without entity conversion.
+        let distance: Float = 0.015 * 5.25
+        let displayed = Vector(0, -s, c) * distance
+        for (phase, camera) in [("live", live), ("released", released)] {
+            let fit = try XCTUnwrap(InspectionFit(center: pivot, extents: Vector(repeating: 0.04), camera: camera))
+            XCTAssertEqual(fit.scale, 5.25, accuracy: 1e-5, phase)
+            assertVector(expected * (pivot * fit.scale) + fit.translation, .zero, phase)
+            root.orientation = camera.rotation
+            root.scale = Vector(repeating: fit.scale)
+            root.position = fit.translation
+            let hit = picker.pick(origin: displayed + near * 0.3, direction: -near, clip: .init(), opacity: [:])
+            XCTAssertEqual(hit?.id, "target", phase)
+            XCTAssertNil(picker.pick(origin: near * 0.3, direction: -near, clip: .init(), opacity: [:]), phase)
+        }
+    }
+
+    func testViewerDirectionInMNIFollowsTurnOrderBeforeAndAfterRelease() {
+        let cases: [(CameraPreset, [Point], Vector)] = [
+            (.left, [Point(0, 20)], Vector(-c, 0, s)),
+            (.front, [Point(62.5, 0), Point(62.5, 62.5)], Vector(0.49874749, 0.53536860, 0.68163876)),
+            (.front, [Point(0, 62.5), Point(62.5, 62.5)], Vector(0.68163876, 0.53536860, 0.49874749))
+        ]
+        for (preset, samples, expected) in cases {
+            var live = BrainCameraState(preset: preset)
+            for sample in samples { drag(&live, to: sample) }
+            var released = live
+            released.commitDrag()
+            for (phase, camera) in [("live", live), ("released", released)] {
+                let u = camera.rotation.inverse.act(near)
+                assertVector(Vector(-u.x, u.z, u.y), expected, "\(preset) \(samples) \(phase)")
             }
         }
     }
