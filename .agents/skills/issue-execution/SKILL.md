@@ -5,7 +5,7 @@ description: "Execute a single status:ready brain-map GitHub Issue from branch c
 
 # Issue Execution & PR Lifecycle (`brain-map`)
 
-Use this skill to deliver one bounded **GitHub Issue** cleanly inside a Linux Remote Agent VM, verify via GitHub Actions [`ios-ci.yml`](../../../.github/workflows/ios-ci.yml), and close out against Definition of Done (DoD v1.1).
+Use this skill to deliver one bounded **GitHub Issue**, verify via GitHub Actions [`ios-ci.yml`](../../../.github/workflows/ios-ci.yml), and close out against Definition of Done (DoD v1.1). For build delivery, load the [release skill](../ios-build-release/SKILL.md) at the start. For an already merged release, go directly to [post-merge verification](../ios-build-release/references/build-tiers-and-troubleshooting.md#deliver-to-internal-testers).
 
 Read [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md) for the DoD contract (`DD-01..DD-05`, overlays `DO-01..DO-05`), PR description template, and post-merge closeout rules.
 
@@ -36,9 +36,9 @@ Read [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md) 
 4. **Never weaken tests or gates:** Add or strengthen unit tests (`BrainMapTests`, `pytest`) where appropriate; never delete or loosen assertions to pass CI.
 5. **Checkpoint cleanly:** Keep commits focused and recoverable; ensure `git status` has zero stray/untracked artifacts before review.
 
-## Stage 3: Local Linux VM Pre-PR Verification
+## Stage 3: Pre-PR verification
 
-Run every applicable check locally before pushing:
+Run applicable static checks before pushing. Use the existing remote Linux environment for pipeline tests. Follow the [build environment rules](../../../AGENTS.md#start-here-for-builds) on desktop.
 
 ```bash
 git diff --check
@@ -49,17 +49,17 @@ git diff --name-only origin/main...HEAD | grep -E '\.(glb|usdz|nii|nii\.gz|obj|s
 # Privacy manifest XML well-formedness (if ios/ touched):
 python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcprivacy","rb")); print("PrivacyInfo OK")'
 ```
-- If Python `tools/` changed: run `pytest tools/` locally.
+- If Python `tools/` changed, run `pytest tools/` in the Linux environment.
 - If `.agents/` changed: validate YAML frontmatter, trigger names, byte limits (< 24,000 B), and relative Markdown links via Python.
 
 ## Stage 4: Push, Open PR & Monitor `ios-ci.yml`
 
-1. Push the branch and open a PR referencing `Refs #<ID>` when acceptance remains pending or `Closes #<ID>` when closure is appropriate using the template in [references/dod-and-git-lifecycle.md](references/dod-and-git-lifecycle.md):
+1. Push the branch and open a PR using the [PR template](references/dod-and-git-lifecycle.md). Use `Refs #<ID>` when TestFlight delivery or other post-merge acceptance remains pending. Use `Closes #<ID>` when merge completes the issue.
    ```bash
    git push -u origin <branch>
    gh pr create -R rjbarbour/brain-map --base main --head <branch> --title "<concise title> (#<ID>)" --body "..."
    ```
-2. **Apply Tier 2 label if required:** If the issue's acceptance criteria require Simulator unit tests (`BrainMapTests`), add `run-ui-tests` to the PR:
+2. **Apply Tier 2 label if required:** For release cuts (including version-label changes) or when Simulator tests are required, add `run-ui-tests` to the PR:
    ```bash
    gh pr edit <PR#> -R rjbarbour/brain-map --add-label run-ui-tests
    ```
@@ -71,4 +71,5 @@ python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcpriv
 
 1. **Separate evidence claims:** Never mark an issue Done before the PR is merged into `main` and all required post-merge or TestFlight checks are verified (see [`.agents/skills/ios-build-release/SKILL.md`](../ios-build-release/SKILL.md) for TestFlight release steps).
 2. **Merge when green.** Apply the [standing merge rule](../../../AGENTS.md#unattended-execution) after independent review and all applicable static and Tier 1/2 checks. Verify path filters for Tier 0. Mark your own draft ready when review is complete, squash-merge through the PR and report the resulting Git state.
-3. **Closeout:** Confirm DoD (`DD-01..DD-05`), record residual risks or follow-up issues in the PR/issue comment, and verify the issue closes cleanly on merge (or stays `status:review` if awaiting Rob's manual TestFlight visual approval).
+3. **Deliver the build.** For TestFlight, use `Refs #<ID>` in the PR. Continue from the merge SHA through [Internal Testing verification](../ios-build-release/references/build-tiers-and-troubleshooting.md#deliver-to-internal-testers) in the same session. A green PR or successful archive alone leaves this work open.
+4. **Closeout.** Confirm DoD (`DD-01..DD-05`), record evidence and residual risks, then close the issue when its criteria are met. Keep it in `status:review` if device acceptance is still required.

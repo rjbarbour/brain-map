@@ -4,6 +4,14 @@
 > Track all work in [GitHub Issues](https://github.com/rjbarbour/brain-map/issues) — **never** `Backlog.md`.
 > Loading this file does not initiate AXON bootstrap.
 
+## Start here for builds
+
+Brain Map is a personal iOS/iPadOS project distributed through **TestFlight Internal Testing**. Read the [release skill](.agents/skills/ios-build-release/SKILL.md) before acting on a build, version bump or TestFlight request. Check the requested endpoint, current issue, open PRs and the last release on GitHub. Resume from the last verified step.
+
+- For a new build to try on a device, own delivery through **App Store Connect (ASC) processing and Internal assignment**. Follow the [delivery procedure](.agents/skills/ios-build-release/references/build-tiers-and-troubleshooting.md#deliver-to-internal-testers) without waiting for separate instructions to review, merge, monitor or verify. Respect explicit limits such as inspection only, compile only or leave the PR open.
+- Use GitHub Actions for PR builds and Simulator tests, Xcode Cloud for release from `main`, and the GitHub ASC workflow for verification. A delegated Internal release includes the documented [ASC sync](.agents/skills/ios-build-release/SKILL.md#scope-of-internal-delivery) with its normal side effects. Enforced permissions and owner exclusions still apply.
+- From a desktop session, use the existing GitHub connection. No local build, Docker, VM startup, Apple browser login or local Apple key is needed for this route. The Linux VM below refers to an existing remote environment.
+
 ## Non-Negotiable Laws
 
 - **One issue, one branch, one PR:** Bind every substantive change to a single GitHub Issue and a dedicated branch + PR.

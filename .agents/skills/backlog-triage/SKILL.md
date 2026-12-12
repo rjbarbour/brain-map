@@ -38,6 +38,7 @@ Before proposing `status:ready`, verify every applicable requirement from [refer
 - **Concrete, assessable evidence (`RD-03`):**
   - Write pragmatic **BDD scenarios** (reproducible starting state, explicit inputs/versions, single trigger, observable expected result, key boundary/failure cases).
   - Separate **Linux VM checks** (`pytest`, static/plist/YAML/link checks) from **macOS PR checks** (`ios-ci.yml` Tier 1 Release compile, Tier 2 `run-ui-tests` Simulator tests) and **manual TestFlight visual verification**.
+  - For a [TestFlight delivery](../ios-build-release/SKILL.md#scope-of-internal-delivery), record the requested version or unchanged version, source, and Internal audience. Require an unexpired `VALID` build with compliance resolved and Internal assignment. Track any requested device check separately. Reuse the release issue for verification.
   - Flag upfront if the issue modifies targets/schemes in `ios/project.yml` (Linux Remote Agents cannot regenerate `BrainMap.xcscheme`).
 - **Dependencies & decisions (`RD-04`)**, **risk & commitment stance (`RD-05`: `stance:probe` | `stance:build` | `stance:harden`)**, **affected file surfaces (`RD-06`)**, and **reserved decisions / stop boundaries (`RD-07`)**.
 - **SMART & INVEST check:** If an issue fails INVEST or spans unrelated subsystems, split it into smaller ordered issues and mark any replaced mega-issue `superseded`.
