@@ -224,20 +224,35 @@ final class ScreenOrbitTests: XCTestCase {
         }
     }
 
-    func testViewerDirectionInMNIFollowsTurnOrderBeforeAndAfterRelease() {
-        let cases: [(CameraPreset, [Point], Vector)] = [
-            (.left, [Point(0, 20)], Vector(-c, 0, s)),
-            (.front, [Point(62.5, 0), Point(62.5, 62.5)], Vector(0.49874749, 0.53536860, 0.68163876)),
-            (.front, [Point(0, 62.5), Point(62.5, 62.5)], Vector(0.68163876, 0.53536860, 0.49874749))
+    func testViewerDirectionInMNIFollowsTurnOrderBeforeAndAfterRelease() throws {
+        var cuts = ClipPlaneState(boundsMniMm: AtlasBoundsMniMm(
+            min: [-72, -113, -64], max: [90, 83, 92]
+        ))
+        cuts.coronal = ClipAxisState(isEnabled: true, positionMm: 12, flipDirection: true)
+        cuts.sagittal = ClipAxisState(isEnabled: true, positionMm: 20)
+        let original = cuts
+        let cases: [(CameraPreset, [Point], Vector, ClipAxis, Float, Bool)] = [
+            (.left, [Point(0, 20)], Vector(-c, 0, s), .sagittal, -72, true),
+            (.front, [Point(62.5, 0), Point(62.5, 62.5)],
+             Vector(0.49874749, 0.53536860, 0.68163876), .axial, 92, false),
+            (.front, [Point(0, 62.5), Point(62.5, 62.5)],
+             Vector(0.68163876, 0.53536860, 0.49874749), .sagittal, 90, false)
         ]
-        for (preset, samples, expected) in cases {
+        for (preset, samples, expected, axis, position, flip) in cases {
             var live = BrainCameraState(preset: preset)
             for sample in samples { drag(&live, to: sample) }
             var released = live
             released.commitDrag()
             for (phase, camera) in [("live", live), ("released", released)] {
+                let context = "\(preset) \(samples) \(phase)"
                 let u = camera.rotation.inverse.act(near)
-                assertVector(Vector(-u.x, u.z, u.y), expected, "\(preset) \(samples) \(phase)")
+                assertVector(Vector(-u.x, u.z, u.y), expected, context)
+                let face = try XCTUnwrap(NearestSliceFace.resolve(camera: camera, clip: cuts), context)
+                XCTAssertEqual(face.axis, axis, context)
+                XCTAssertTrue(face.state.isEnabled, context)
+                XCTAssertEqual(face.state.positionMm, position, context)
+                XCTAssertEqual(face.state.flipDirection, flip, context)
+                XCTAssertEqual(cuts, original, context)
             }
         }
     }
