@@ -54,6 +54,10 @@ jobs:
                   inspection + "CircadianEvidenceV1.swift": "A",
                   tests + "CircadianEvidenceV1Tests.swift": "A",
               }),
+              155: ("grouped-anatomy-matcher", {
+                  inspection + "GroupedAnatomyMatcher.swift": "A",
+                  tests + "GroupedAnatomyMatcherTests.swift": "A",
+              }),
           }
 
           def require(ok, reason):
