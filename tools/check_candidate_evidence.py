@@ -30,8 +30,13 @@ def _identity_errors(identity, path, expected=None):
 
     errors = []
     for field in FIELDS:
-        if field == "mriSha256" and identity.get("mri") != "included" and field not in identity:
-            continue
+        if field == "mriSha256":
+            mri = identity.get("mri")
+            if mri == "excluded" and field in identity:
+                errors.append(f"{path}.{field}")
+                continue
+            if mri != "included" and field not in identity:
+                continue
 
         value = identity.get(field)
         if not _valid_field(field, value):
