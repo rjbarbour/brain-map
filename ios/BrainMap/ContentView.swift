@@ -5,7 +5,7 @@ import simd
 
 enum BrainMapScene {
     static let headerTitle = "Brain Map"
-    static let versionLabel = "v0.2.2"
+    static let versionLabel = "v0.2.3"
 
     @MainActor
     static func makeBrainEntity() -> Entity {
@@ -205,30 +205,13 @@ enum BrainMapScene {
 }
 
 struct ContentView: View {
-    @State private var yaw: Float = 0.45
-    @State private var pitch: Float = -0.18
-    @State private var dragYaw: Float = 0
-    @State private var dragPitch: Float = 0
-    @State private var scale: Float = 1.0
-    @State private var magnifyScale: Float = 1.0
-
-    private var currentRotation: simd_quatf {
-        let totalYaw = yaw + dragYaw
-        let totalPitch = min(max(pitch + dragPitch, -1.35), 1.35)
-        let qYaw = simd_quatf(angle: totalYaw, axis: SIMD3<Float>(0, 1, 0))
-        let qPitch = simd_quatf(angle: totalPitch, axis: SIMD3<Float>(1, 0, 0))
-        return qYaw * qPitch
-    }
-
-    private var currentScale: Float {
-        min(max(scale * magnifyScale, 0.5), 2.5)
-    }
+    @State private var camera = BrainCameraState()
 
     var body: some View {
-        let targetRotation = currentRotation
-        let targetScale = currentScale
+        let targetRotation = camera.rotation
+        let targetScale = camera.effectiveScale
 
-        ZStack(alignment: .top) {
+        ZStack {
             RealityView { content in
                 content.camera = .virtual
                 let brain = BrainMapScene.makeBrainEntity()
@@ -252,62 +235,64 @@ struct ContentView: View {
                 .gesture(
                     DragGesture(minimumDistance: 2)
                         .onChanged { value in
-                            dragYaw = Float(value.translation.width) * 0.012
-                            dragPitch = Float(value.translation.height) * 0.012
+                            camera.updateDrag(
+                                translationWidth: Float(value.translation.width),
+                                translationHeight: Float(value.translation.height)
+                            )
                         }
                         .onEnded { _ in
-                            yaw += dragYaw
-                            pitch = min(max(pitch + dragPitch, -1.35), 1.35)
-                            dragYaw = 0
-                            dragPitch = 0
+                            camera.commitDrag()
                         }
                 )
                 .simultaneousGesture(
                     MagnifyGesture()
                         .onChanged { value in
-                            magnifyScale = Float(value.magnification)
+                            camera.updateMagnification(Float(value.magnification))
                         }
                         .onEnded { _ in
-                            scale = currentScale
-                            magnifyScale = 1.0
+                            camera.commitMagnification()
                         }
                 )
                 .onTapGesture(count: 2) {
-                    resetView()
+                    camera.apply(.reset)
                 }
 
-            VStack(spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(BrainMapScene.headerTitle)
-                        .font(.title2.weight(.semibold))
-                    Text(BrainMapScene.versionLabel)
-                        .font(.caption.monospaced())
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(.ultraThinMaterial, in: Capsule())
-                    Button("Reset") {
-                        resetView()
+            VStack {
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        Text(BrainMapScene.headerTitle)
+                            .font(.title2.weight(.semibold))
+                        Text(BrainMapScene.versionLabel)
+                            .font(.caption.monospaced())
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(.ultraThinMaterial, in: Capsule())
                     }
-                    .font(.caption.weight(.medium))
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", targetScale))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
-                Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", targetScale))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.top, 12)
-            .padding(.horizontal)
-        }
-    }
+                .padding(.top, 12)
+                .padding(.horizontal)
 
-    private func resetView() {
-        yaw = 0.45
-        pitch = -0.18
-        dragYaw = 0
-        dragPitch = 0
-        scale = 1.0
-        magnifyScale = 1.0
+                Spacer()
+
+                HStack(spacing: 8) {
+                    ForEach(CameraPreset.allCases) { preset in
+                        Button(preset.rawValue) {
+                            camera.apply(preset)
+                        }
+                        .font(.subheadline.weight(.medium))
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(.ultraThinMaterial, in: Capsule())
+                .padding(.bottom, 20)
+            }
+        }
     }
 }
 
