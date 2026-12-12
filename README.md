@@ -19,6 +19,14 @@ bash ci_scripts/ci_post_clone.sh
 
 ## Exploring and staging the atlas
 
+Drag to rotate, pinch to zoom or choose a preset under **View**. Double-tap to reset the camera. **Reset** also clears selection and cuts and restores all layers.
+
+- **Tap** a structure to see its name, side, layer, source and MNI152 centroid when available. Solid structures take priority over faded ones. Tap empty space to clear the selection.
+- **Search** works offline. Try `hippocampus LEFT` with the expanded atlas. Choosing a result resets framing, clears cuts and restores its layer to full opacity. For an inner structure, visible outer layers fade and hidden ones stay hidden.
+- **Isolate** fits the selected structure alone. **Show context** restores the previous camera and surrounding layers.
+- **Layers** lets you hide or fade individual tiers. **Slice** cuts the model along one or more axes in millimetres. Flip reverses the retained side. Opening either panel closes the inspector.
+- **About** shows the source and educational limits of the loaded model, or explains the procedural preview.
+
 **Hide exterior** reveals the inner structures by hiding both cerebral hemispheres, the cerebellum and the brainstem shell. **Show exterior** restores them while keeping your view and cuts. The [NextBrain atlas](https://doi.org/10.5522/04/24243835) mirrors one hemisphere across the midline. These simplified structures are for education and do not represent an individual.
 
 The app loads its bundled atlas offline. The four-part surface still works without the exterior toggle. Clean PR builds and missing or mismatched bundles show **Procedural Preview**.

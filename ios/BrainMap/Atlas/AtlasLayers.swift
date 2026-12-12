@@ -1,8 +1,10 @@
 import RealityKit
+import UIKit
 
 struct AtlasLayers: Equatable {
     static let outerTiers = ["cortex", "cerebellum", "brainstem_shell"]
     private(set) var opacity: [String: Float] = [:]
+    fileprivate private(set) var hiddenByExteriorToggle = false
 
     var exteriorHidden: Bool {
         Self.outerTiers.allSatisfy { opacity[$0] == 0 }
@@ -13,18 +15,31 @@ struct AtlasLayers: Equatable {
         for tier in Self.outerTiers {
             setOpacity(value, for: tier)
         }
+        hiddenByExteriorToggle = value == 0
     }
 
     mutating func setOpacity(_ value: Float, for tier: String) {
+        if Self.outerTiers.contains(tier) { hiddenByExteriorToggle = false }
         opacity[tier] = min(1, max(0, value))
     }
 
+    mutating func reveal(_ record: AtlasStructureRecord) {
+        if !Self.outerTiers.contains(record.tier) {
+            for tier in Self.outerTiers where (opacity[tier] ?? 1) > 0.14 {
+                setOpacity(0.14, for: tier)
+            }
+        }
+        setOpacity(1, for: record.tier)
+    }
+
     @MainActor
-    func apply(to nodes: [String: Entity], manifest: AtlasManifest) {
+    func apply(to nodes: [String: Entity], manifest: AtlasManifest,
+               only: String? = nil, previous: AtlasLayers? = nil) {
         for record in manifest.structures {
             guard let node = nodes[record.entityName] else { continue }
             let alpha = opacity[record.tier] ?? 1
-            node.isEnabled = alpha > 0
+            if let previous, (previous.opacity[record.tier] ?? 1) == alpha { continue }
+            node.isEnabled = alpha > 0 && (only == nil || only == record.id)
             if alpha > 0 && alpha < 1 {
                 node.components.set(OpacityComponent(opacity: alpha))
             } else {
@@ -42,8 +57,12 @@ final class AtlasScene {
     let sourceBadge: String
     let manifest: AtlasManifest?
     let nodes: [String: Entity]
+    let canClip: Bool
+    private let picker: AtlasPicker?
+    private var displayedClip: ClipPlaneState
     private var layers = AtlasLayers()
-    private var uniform: SIMD4<Float>
+    private var isolatedID: String?
+    private var highlight: (id: String, node: Entity, materials: [any RealityKit.Material])?
 
     init(result: AtlasLoadResult, clip: ClipPlaneState) {
         // A 22° angle at 60 cm frames a 23 cm field on the shorter viewport axis.
@@ -55,24 +74,84 @@ final class AtlasScene {
         if case let .loaded(_, data) = result {
             manifest = data
             nodes = AtlasLoader.meshIndex(in: root) ?? [:]
+            picker = AtlasPicker(nodes: nodes, manifest: data)
         } else {
             manifest = nil
             nodes = [:]
+            picker = nil
         }
-        uniform = clip.shaderUniform
-        ClipMaterialController.applyClipMaterials(to: root, manifest: manifest, uniform: uniform)
+        canClip = ClipMaterialController.applyClipMaterials(to: root, manifest: manifest, uniform: clip.shaderUniform)
+        displayedClip = canClip ? clip : ClipPlaneState()
     }
 
-    func update(camera: BrainCameraState, clip: ClipPlaneState, layers: AtlasLayers) {
+    func pick(origin: SIMD3<Float>, direction: SIMD3<Float>) -> AtlasStructureRecord? {
+        picker?.pick(origin: origin, direction: direction, clip: displayedClip, opacity: layers.opacity)
+    }
+
+    func canIsolate(_ record: AtlasStructureRecord, camera: BrainCameraState) -> Bool {
+        guard let node = node(for: record.id) else { return false }
+        return fit(node, camera: camera) != nil
+    }
+
+    func update(camera: BrainCameraState, clip: ClipPlaneState, layers: AtlasLayers,
+                selected: AtlasStructureRecord? = nil, isolated: Bool = false) {
+        if highlight?.id != selected?.id {
+            setHighlight(selected?.id)
+        }
+
+        let framing = isolated ? highlight.flatMap { fit($0.node, camera: camera) } : nil
         root.orientation = camera.rotation
-        root.scale = .init(repeating: camera.effectiveScale)
-        if uniform != clip.shaderUniform {
-            uniform = clip.shaderUniform
-            ClipMaterialController.updateUniform(uniform, on: root)
+        root.scale = .init(repeating: framing?.scale ?? camera.effectiveScale)
+        root.position = framing?.translation ?? .zero
+        if canClip, displayedClip != clip {
+            displayedClip = clip
+            ClipMaterialController.updateUniform(clip.shaderUniform, on: root)
         }
-        if self.layers != layers, let manifest, manifest.hasInterior {
-            self.layers = layers
-            layers.apply(to: nodes, manifest: manifest)
+
+        guard let manifest else { return }
+        // A surface-only atlas ignores the bulk hide shortcut, but still supports
+        // explicit per-tier edits. Isolation makes only the fitted node solid.
+        let only = framing == nil ? nil : highlight?.id
+        let ignoreToggle = layers.hiddenByExteriorToggle && !manifest.hasInterior
+        let effective = only != nil || ignoreToggle ? AtlasLayers() : layers
+        if isolatedID != only || self.layers != effective {
+            effective.apply(to: nodes, manifest: manifest, only: only,
+                            previous: isolatedID == only ? self.layers : nil)
+            isolatedID = only
+            self.layers = effective
         }
+    }
+
+    private func node(for id: String) -> Entity? {
+        guard let record = manifest?.structures.first(where: { $0.id == id }) else { return nil }
+        return nodes[record.entityName]
+    }
+
+    private func fit(_ node: Entity, camera: BrainCameraState) -> InspectionFit? {
+        let bounds = node.visualBounds(relativeTo: root)
+        return InspectionFit(center: bounds.center, extents: bounds.extents, camera: camera)
+    }
+
+    private func setHighlight(_ id: String?) {
+        if let previous = highlight, var model = previous.node.components[ModelComponent.self] {
+            model.materials = previous.materials
+            previous.node.components.set(model)
+            // The cut may have moved while this node was highlighted.
+            if canClip {
+                ClipMaterialController.updateUniform(displayedClip.shaderUniform, on: previous.node)
+            }
+        }
+        highlight = nil
+        guard let id, let node = node(for: id), var model = node.components[ModelComponent.self] else { return }
+        highlight = (id, node, model.materials)
+        if var material = model.materials.first as? CustomMaterial {
+            material.baseColor = .init(tint: .systemYellow)
+            model.materials[0] = material
+        } else {
+            var material = model.materials.first as? PhysicallyBasedMaterial ?? PhysicallyBasedMaterial()
+            material.baseColor = .init(tint: .systemYellow)
+            model.materials = [material]
+        }
+        node.components.set(model)
     }
 }

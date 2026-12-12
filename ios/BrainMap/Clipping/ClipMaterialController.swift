@@ -31,16 +31,18 @@ enum ClipMaterialController {
 
     /// Replaces materials on all descendant `ModelEntity` nodes with clipping-enabled `CustomMaterial`
     /// while preserving each structure's base color and roughness.
+    @discardableResult
     static func applyClipMaterials(
         to root: Entity,
         manifest: AtlasManifest?,
         uniform: SIMD4<Float>
-    ) {
-        guard let material = materialTemplate() else { return }
+    ) -> Bool {
+        guard let material = materialTemplate() else { return false }
         let manifestByName: [String: AtlasStructureRecord] = Dictionary(
             uniqueKeysWithValues: (manifest?.structures ?? []).map { ($0.entityName, $0) }
         )
         applyRecursive(entity: root, material: material, manifestByName: manifestByName, uniform: uniform)
+        return true
     }
 
     /// Updates the clipping uniform in place on all descendant `CustomMaterial` instances
