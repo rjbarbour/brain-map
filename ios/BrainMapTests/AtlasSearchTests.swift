@@ -10,6 +10,19 @@ final class AtlasSearchTests: XCTestCase {
         ("hip-L", "LeftHippocampus", "Left Hippocampal formation", "deep_forebrain", "left")
     ]
 
+    private let brainstem: [Row] = [
+        ("red-R", "RightRed", "Red nucleus", "brainstem_nucleus", "right"),
+        ("pag", "MidlineGray", "Periaqueductal gray (PAG)", "brainstem_nucleus", "midline"),
+        ("shell", "BrainstemShell", "Brainstem", "brainstem_shell", "midline"),
+        ("cst-L", "LeftCST", "Corticospinal tract", "brainstem_tract", "left"),
+        ("plural", "MidlineGroup", "Synthetic Nuclei (group)", "brainstem_nucleus", "midline"),
+        ("cst-R", "RightCST", "Corticospinal tract", "brainstem_tract", "right"),
+        ("entity", "LeftNucleus", "Synthetic region", "brainstem_nucleus", "left"),
+        ("red-L", "LeftRed", "Red nucleus", "brainstem_nucleus", "left"),
+        ("ml-L", "LeftML", "Medial lemniscus", "brainstem_tract", "left"),
+        ("nucleus", "RightGroup", "Subnucleus (subnuclei)", "brainstem_nucleus", "right")
+    ]
+
     private func decode(_ rows: [Row]) throws -> AtlasManifest {
         let structures: [[String: Any]] = rows.map { row in
             [
@@ -48,6 +61,50 @@ final class AtlasSearchTests: XCTestCase {
         XCTAssertEqual(ids("  \n\t"), atlas.structures.map(\.id))
         XCTAssertTrue(ids("left snc").isEmpty)
         XCTAssertTrue(ids("unknown").isEmpty)
+    }
+
+    func testNucleiMatchOnlyWholeWordsInDisplayNames() throws {
+        let atlas = try decode(brainstem + [
+            ("caud-L", "LeftCaudate", "Caudate nucleus", "deep_forebrain", "left")
+        ])
+        func ids(_ query: String) -> [String] {
+            atlas.structures.filter { $0.matches(query) }.map(\.id)
+        }
+
+        let named = ["red-R", "plural", "red-L"]
+        XCTAssertEqual(ids("brainstem nuclei"), named)
+        XCTAssertEqual(ids("brainstem nucleus"), named)
+        XCTAssertEqual(ids("NuClEi, LEFT brainstem"), ["red-L"])
+        XCTAssertEqual(ids("nuclei"), named + ["caud-L"])
+        XCTAssertEqual(ids("brainstem structures"), ["red-R", "pag", "plural", "entity", "red-L", "nucleus"])
+        XCTAssertEqual(ids("PAG"), ["pag"])
+    }
+
+    func testPluralTractsRetainTierAndSideMatching() throws {
+        let atlas = try decode(brainstem)
+        func ids(_ query: String) -> [String] {
+            atlas.structures.filter { $0.matches(query) }.map(\.id)
+        }
+
+        let left = ["cst-L", "ml-L"]
+        XCTAssertEqual(ids("left brainstem tract"), left)
+        XCTAssertEqual(ids("LEFT brainstem tracts"), left)
+        XCTAssertEqual(ids("TrAcTs, Brainstem left"), left)
+        XCTAssertEqual(ids("brainstem tracts"), ["cst-L", "cst-R", "ml-L"])
+    }
+
+    @MainActor
+    func testPluralSearchSelectionForwardsOriginalRecordOnce() throws {
+        let atlas = try decode(brainstem)
+        let result = try XCTUnwrap(atlas.structures.first { $0.matches("left brainstem nuclei") })
+        var chosen: [AtlasStructureRecord] = []
+        let browser = AtlasBrowser(manifest: atlas, selected: nil) { chosen.append($0) }
+
+        XCTAssertTrue(chosen.isEmpty)
+        browser.select(result)
+        XCTAssertEqual(chosen, [result])
+        XCTAssertEqual(chosen.first?.id, "red-L")
+        XCTAssertEqual(chosen.first?.entityName, "LeftRed")
     }
 
     func testCranialNerveNumeralsAreWholeTerms() throws {
