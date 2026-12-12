@@ -17,10 +17,11 @@ globs: "ios/**"
 - **Never hand-edit `BrainMap.xcscheme`** and never commit any other file inside `ios/BrainMap.xcodeproj/`.
 - Keep [`ios/ci_scripts/ci_post_clone.sh`](../../ios/ci_scripts/ci_post_clone.sh) executable in Git (mode `100755`), pinned to a SHA-256-verified XcodeGen release (currently `2.49.0`).
 
-## Linux Remote Agent Boundary (Scheme Drift Stop Rule)
+## Scheme regeneration
 - `ios/ci_scripts/ci_post_clone.sh` downloads a macOS-only XcodeGen binary and **cannot run inside a Linux Remote Agent VM** (which also lacks `swift`, `xcodebuild`, `xcrun`, and `plutil`).
 - Adding or editing `.swift` files under existing source folders (`ios/BrainMap/`, `ios/BrainMapTests/`) does **not** alter `BrainMap.xcscheme` and is safe from Linux.
-- **Stop and flag** if a task changes targets, test targets, build configurations, or scheme settings in `ios/project.yml`: macOS XcodeGen regeneration of `BrainMap.xcscheme` is required before `ios-ci.yml` can pass. Do not hand-edit `.xcscheme` or bypass the CI drift check.
+- For target, configuration or scheme changes, [iOS CI](../../.github/workflows/ios-ci.yml) regenerates the scheme on macOS and checks for drift. A passing check on the latest commit is sufficient without a local Mac.
+- If CI reports drift, regenerate on an authorised Mac with `(cd ios && bash ci_scripts/ci_post_clone.sh)`, inspect the generated shared scheme, commit the required change and verify CI again. Keep the CI drift check intact. While the required check is missing or failing, hold the affected merge and continue independent work.
 
 ## Testing & Verification Split
 - **In Linux VM:** Run `git diff --check`, `python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcprivacy","rb"))'`, check `100755` mode on `ios/ci_scripts/ci_post_clone.sh`, and verify `INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO` and version-label consistency.

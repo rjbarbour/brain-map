@@ -23,10 +23,10 @@ Distilled from Notion *SOP: iOS Build and TestFlight Deployment v2.0* for `rjbar
 
 | Symptom / Error | Likely Cause | Action |
 | --- | --- | --- |
-| `BrainMap.xcscheme is stale` in `ios-ci.yml` | `ios/project.yml` targets/scheme changed without regenerating the committed `.xcscheme` via pinned XcodeGen 2.49.0. | **Do not hand-edit `.xcscheme`.** Stop and flag for macOS regeneration (`cd ios && bash ci_scripts/ci_post_clone.sh`), then commit the updated scheme in the same PR. |
+| `BrainMap.xcscheme is stale` in `ios-ci.yml` | `ios/project.yml` targets/scheme changed without regenerating the committed `.xcscheme` via pinned XcodeGen 2.49.0. | Follow the [scheme regeneration procedure](../../../rules/ios-project-conventions.md#scheme-regeneration) and rerun the drift check. |
 | `ci_post_clone.sh must be executable in git (mode 100755)` | Script lost executable bit. | Run `git update-index --chmod=+x ios/ci_scripts/ci_post_clone.sh` and commit. |
 | `CryptoKitASN1Error.invalidPEMDocument` (exit 78) | `ASC_KEY_P8` secret has collapsed newlines or smart dashes (`—`). | Escalate to Rob to reset `ASC_KEY_P8` with raw plain-text PEM (`gh secret set ASC_KEY_P8 < AuthKey_<ID>.p8`). |
-| HTTP `401` on `listTeams.action` (exit 65) | ASC JWT rejected (Individual key instead of Team key, revoked key, or whitespace in `ASC_KEY_ID`/`ASC_ISSUER_ID`). | Stop and escalate to Rob to verify active Team Key metadata; never print secret values. |
+| HTTP `401` on `listTeams.action` (exit 65) | ASC JWT rejected (Individual key instead of Team key, revoked key, or whitespace in `ASC_KEY_ID`/`ASC_ISSUER_ID`). | Pause the affected upload and report the required Team Key verification. Continue independent work. Never print secret values. |
 | Upload succeeded, build absent in TestFlight app | Apple still processing, missing export compliance (`usesNonExemptEncryption`), or user not enrolled in `Internal` group. | Wait for `wait-for-testflight` (`VALID`) or run `asc-testflight-setup.yml` (0 macOS min) rather than re-uploading. |
 | `409 STATE_ERROR: Tester(s) cannot be assigned` | Existing `betaTester` record from another app cannot be linked directly via group relationship endpoint. | `asc-testflight-setup.yml` handles this via `POST /v1/betaTesters` with the `betaGroups` relationship; check workflow logs (no PII printed). |
 | Build number already exists in ASC | Reused `CURRENT_PROJECT_VERSION`. | Re-running Actions increments `GITHUB_RUN_NUMBER` automatically. Do not bump `MARKETING_VERSION` solely to make a build unique. |
