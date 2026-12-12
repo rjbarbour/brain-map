@@ -12,7 +12,7 @@ Read [references/dor-checklist.md](references/dor-checklist.md) when evaluating 
 ## Operating Rhythm & Authority Boundaries
 
 1. **Follow the handoff.** For triage alone, stay within the requested planning or tracker work. For delegated delivery, use [the unattended execution rules](../../../AGENTS.md#unattended-execution) and continue from triage into execution within the agreed scope.
-2. **Keep the Ready queue small:** Maintain **1–3** issues in `status:ready`; leave later work lightly specified in `status:shaping`.
+2. **Replenish continuously.** Aim for 1–3 unclaimed Ready issues when useful work exists. This is a planning buffer. Admit and dispatch qualified items immediately even when more workers can start. Follow [continuous dispatch](../../../AGENTS.md#continuous-dispatch).
 3. **Prefer the smallest valuable slice:** Challenge premature architecture, speculative tooling, or bundled multi-feature issues. Split any item that cannot be reviewed and verified in a single PR.
 4. **Refine one decision at a time:** Do the repository research first (`gh issue list`, `gh pr list`, file inspection) so Rob only makes concrete, high-signal product or priority calls.
 5. **Respect active writers:** Check open PRs (`gh pr list --state open`) and `status:in-progress` / `status:review` issues before modifying shared scopes or labels.
@@ -22,8 +22,10 @@ Read [references/dor-checklist.md](references/dor-checklist.md) when evaluating 
 Run a quick read-only snapshot before proposing changes:
 
 ```bash
-gh issue list -R rjbarbour/brain-map --state open --limit 30 --json number,title,labels,milestone
-gh pr list -R rjbarbour/brain-map --state open --limit 10 --json number,title,headRefName,files
+gh api --paginate 'repos/rjbarbour/brain-map/issues?state=open&per_page=100' --jq '.[] | select(.pull_request == null) | [.number,.title,[.labels[].name],.milestone.title]'
+gh api --paginate 'repos/rjbarbour/brain-map/pulls?state=open&per_page=100' --jq '.[] | [.number,.title,.head.ref]'
+# For each potentially overlapping PR, set pr to its number and inspect all changed paths.
+gh api --paginate "repos/rjbarbour/brain-map/pulls/${pr:?Set PR number}/files?per_page=100" --jq '.[].filename'
 ```
 
 Check:
@@ -52,12 +54,12 @@ For delegated work, move `status:shaping` → `status:ready` when the checklist 
 
 ## Step 3: File-Level Blast-Radius & Parallel-Lane Triage
 
-Whenever triaging multiple candidate issues (or planning the next execution wave), map each candidate's **expected writable file paths** and recommend one of three execution topologies:
+For each candidate, map **expected writable file paths**, unresolved inputs and independent verification. Assign disjoint work immediately. Sequence only the parts that need another result or share a writer.
 
 | Topology | When to Recommend | Hard Constraints |
 | --- | --- | --- |
-| **Single Session** | Default. One `status:ready` issue, sequential dependency chain, or overlapping high-contention files. | 1 issue → 1 branch → 1 PR. |
-| **Parallel Disjoint Sessions (up to 3)** | 2–3 `status:ready` issues with **zero unresolved outcome dependency**, **strictly disjoint file paths**, and **independent verification**. | Never assign two parallel lanes to the same shared file (e.g., `ios/project.yml`, `BrainMap.xcscheme`, `ContentView.swift`, `BrainCameraState.swift`, `AGENTS.md`). Specify serial PR merge order. |
+| **Single Session** | A single indivisible task, a sequential dependency or overlapping file ownership. | 1 issue → 1 branch → 1 PR. |
+| **Parallel Disjoint Sessions** | Two or more `status:ready` issues with **zero unresolved outcome dependency**, **strictly disjoint file paths**, and **independent verification**. | Never assign two parallel lanes to the same shared file (e.g., `ios/project.yml`, `BrainMap.xcscheme`, `ContentView.swift`, `BrainCameraState.swift`, `AGENTS.md`). Specify serial PR merge order. |
 | **`/swarm`** | A **single** tightly coupled multi-module issue (e.g., `tools/atlas_pipeline/` + `manifest.json` schema + `ios/BrainMap/Atlas/` + tests) requiring coordinated contract handoffs inside one PR. | Still binds to **1 GitHub Issue and 1 PR**; never use `/swarm` to combine multiple issues into one PR. |
 
 ### Contention Hotspots (Always Check Before Parallelising)
