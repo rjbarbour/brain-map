@@ -22,10 +22,9 @@ def occupancy(count, center, face):
     return {"count": count, "min_center_z_mm": center, "min_face_z_mm": face}
 
 
-def test_shell_sampling_keeps_a_label_while_losing_its_lowest_voxel(shell):
-    labels, affine, ids = shell
-    originals = labels.copy(), affine.copy(), ids.copy()
-    native = {
+@pytest.fixture
+def native():
+    return {
         "origin_mm": (-8, -9, -70),
         "stride": (1, 1, 1),
         "spacing_mm": (1, 1.5, 1.25),
@@ -37,6 +36,11 @@ def test_shell_sampling_keeps_a_label_while_losing_its_lowest_voxel(shell):
             771: occupancy(1, -68.75, -69.375),
         },
     }
+
+
+def test_4mm_keeps_a_label_while_losing_its_lowest_voxel(shell, native):
+    labels, affine, ids = shell
+    originals = labels.copy(), affine.copy(), ids.copy()
     coarse = compare_shell_sampling(labels, affine, ids, 4)
     assert coarse["native"] == native
     assert coarse["sampled"] == {
@@ -53,7 +57,13 @@ def test_shell_sampling_keeps_a_label_while_losing_its_lowest_voxel(shell):
     }
     assert (coarse["sampled"]["by_id"][725]["min_center_z_mm"]
             - coarse["native"]["by_id"][725]["min_center_z_mm"]) == 5
+    for value, original in zip(shell, originals):
+        np.testing.assert_array_equal(value, original)
 
+
+def test_2mm_recovers_both_725_voxels_but_still_misses_771(shell, native):
+    labels, affine, ids = shell
+    originals = labels.copy(), affine.copy(), ids.copy()
     fine = compare_shell_sampling(labels, affine, ids, 2)
     assert fine["native"] == native
     assert fine["sampled"] == {
