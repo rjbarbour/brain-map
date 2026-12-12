@@ -52,8 +52,34 @@ struct ClipPositionText {
     }
 }
 
+/// Store exact steps so resizing the viewport never accumulates point rounding.
+struct ViewportPosition: Equatable, Sendable {
+    private var steps = 0
+
+    /// Fraction of the usable height, positive towards the bottom of the screen.
+    var fraction: Double { Double(steps) / 20 }
+    var canMoveUp: Bool { steps > -5 }
+    var canMoveDown: Bool { steps < 5 }
+
+    mutating func moveUp() {
+        if canMoveUp { steps -= 1 }
+    }
+
+    mutating func moveDown() {
+        if canMoveDown { steps += 1 }
+    }
+
+    mutating func centre() { steps = 0 }
+
+    fileprivate var spokenPosition: String {
+        if steps == 0 { return "Centred" }
+        return "\(abs(steps) * 5)% \(steps < 0 ? "above" : "below") centre"
+    }
+}
+
 struct ClipControlsView: View {
     @Binding var clipState: ClipPlaneState
+    @Binding var position: ViewportPosition
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -69,6 +95,19 @@ struct ClipControlsView: View {
                 .controlSize(.mini)
                 .disabled(!clipState.hasActiveClip)
             }
+
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Text("Position")
+                    Spacer(minLength: 8)
+                    positionButtons
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Position")
+                    positionButtons
+                }
+            }
+            .font(.subheadline.weight(.medium))
 
             axisRow(
                 plane: .sagittal,
@@ -89,6 +128,41 @@ struct ClipControlsView: View {
         .padding(12)
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .frame(maxWidth: 420)
+    }
+
+    private var positionButtons: some View {
+        HStack(spacing: 8) {
+            Button {
+                position.moveUp()
+            } label: {
+                Image(systemName: "arrow.up")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Move up")
+            .accessibilityValue(position.spokenPosition)
+            .disabled(!position.canMoveUp)
+
+            Button {
+                position.centre()
+            } label: {
+                Text("Centre")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityValue(position.spokenPosition)
+
+            Button {
+                position.moveDown()
+            } label: {
+                Image(systemName: "arrow.down")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Move down")
+            .accessibilityValue(position.spokenPosition)
+            .disabled(!position.canMoveDown)
+        }
     }
 
     private func axisRow(
