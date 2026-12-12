@@ -1,0 +1,276 @@
+name: Staged atlas ray verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Reviewed 40-hex commit on main or at a same-repository branch tip
+        type: string
+        required: true
+      atlas_tag:
+        description: Reviewed expanded atlas release tag from issue 16
+        type: string
+        required: true
+      usdz_sha256:
+        description: Independent BrainSurface.usdz SHA-256
+        type: string
+        required: true
+      manifest_sha256:
+        description: Independent manifest.json SHA-256
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-staged-atlas
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    if: github.repository == 'rjbarbour/brain-map' && github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: bash
+    env:
+      CANDIDATE: ${{ inputs.candidate_sha }}
+      TAG: ${{ inputs.atlas_tag }}
+      USDZ: ${{ inputs.usdz_sha256 }}
+      MANIFEST: ${{ inputs.manifest_sha256 }}
+      TEST_ID: BrainMapTests/AtlasTests/testStagedExpandedAtlasRayAndIsolation
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+
+    steps:
+      - name: Checkout workflow revision and repository branches
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Bind the reviewed commit and independent pins
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$TAG" =~ ^atlas-inner-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$USDZ" =~ ^[0-9a-f]{64}$ && "$MANIFEST" =~ ^[0-9a-f]{64}$ ]]
+          {
+            echo "### Staged atlas verification"
+            echo "- Workflow: $GITHUB_WORKFLOW_SHA"
+            echo "- Candidate: $CANDIDATE"
+            echo "- Release: $TAG"
+            echo "- Expected USDZ: $USDZ"
+            echo "- Expected manifest: $MANIFEST"
+            echo "- XCTest: $TEST_ID"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          # Dispatch attests review. Never fetch a supplied ref, URL or fork-only object.
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_WORKFLOW_SHA" ]]
+          if ! git merge-base --is-ancestor "$CANDIDATE" HEAD &&
+             ! git for-each-ref --format='%(objectname)' refs/remotes/origin/ | grep -Fx "$CANDIDATE" >/dev/null; then
+            echo "::error::Expected a main commit or a repository branch head."
+            exit 1
+          fi
+          cp tools/audit_packaged_atlas.py "$RUNNER_TEMP/audit.py"
+          cp tools/atlas_pipeline/surface_spec.json "$RUNNER_TEMP/source.json"
+          git checkout --quiet --detach "$CANDIDATE"
+          [[ "$(git rev-parse HEAD)" == "$CANDIDATE" ]]
+          script=ios/ci_scripts/ci_post_clone.sh
+          [[ "$(git ls-files -s "$script" | cut -d' ' -f1)" == 100755 && -x "$script" ]]
+          python3 -I - <<'PY'
+          import os, re, sys
+          from pathlib import Path
+
+          script = Path("ios/ci_scripts/ci_post_clone.sh").read_text()
+          pins = {
+              "ATLAS_RELEASE_TAG": os.environ["TAG"],
+              "ATLAS_USDZ_SHA256": os.environ["USDZ"],
+              "ATLAS_MANIFEST_SHA256": os.environ["MANIFEST"],
+              "ATLAS_BASE_URL": "https://github.com/rjbarbour/brain-map/releases/download/${ATLAS_RELEASE_TAG}",
+              "XCODEGEN_VERSION": "2.49.0",
+              "XCODEGEN_SHA256": "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53",
+          }
+          for key, value in pins.items():
+              assignments = re.findall(rf"(?m)^.*\b{key}\s*\+?=.*$", script)
+              if assignments != [f'{key}="{value}"']:
+                  sys.exit(f"Missing, ambiguous or unexpected pin: {key}")
+          PY
+          grep -Eq "func[[:space:]]+${TEST_ID##*/}[[:space:]]*\(" ios/BrainMapTests/AtlasTests.swift ||
+            { echo "::error::Dedicated staged XCTest missing"; exit 1; }
+
+      - name: Check result parser against synthetic evidence in runner temp
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/evidence.py" <<'PY'
+          import json, os, sys
+
+          target, suite, method = os.environ["TEST_ID"].split("/")
+          expected = f"{suite}/{method}"
+
+          def passed(nodes):
+              # A single path excludes retries, duplicate leaves and unrelated tests.
+              for kind, name in [("Test Plan", None), ("Unit test bundle", target),
+                                 ("Test Suite", suite), ("Test Case", method)]:
+                  if not isinstance(nodes, list) or len(nodes) != 1:
+                      return False
+                  node = nodes[0]
+                  if node["nodeType"] != kind or node["result"] != "Passed":
+                      return False
+                  if name and node["name"].removesuffix("()") != name:
+                      return False
+                  nodes = node.get("children", [])
+              return nodes == [] and node["nodeIdentifier"].removesuffix("()") == expected
+
+          if __name__ == "__main__":
+              if not passed(json.load(sys.stdin)["testNodes"]):
+                  sys.exit("Expected exactly one passing staged XCTest")
+          PY
+          cd "$RUNNER_TEMP"
+          python3 -I - <<'PY'
+          import runpy
+          passed = runpy.run_path("evidence.py")["passed"]
+          case = dict(nodeType="Test Case", name="testStagedExpandedAtlasRayAndIsolation()",
+                      nodeIdentifier="AtlasTests/testStagedExpandedAtlasRayAndIsolation()", result="Passed")
+          for leaves, verdict in [
+              ([case], True), ([], False), ([case, case], False),
+              ([dict(case, result="Skipped")], False), ([dict(case, result="Failed")], False),
+              ([dict(case, nodeIdentifier="AtlasTests/testBundledSceneMatchesManifestAndVisibility()")], False),
+              ([dict(case, nodeIdentifier="AtlasTests/testCorticalRaysUseTheAtlasFrameAfterRecentering()")], False),
+          ]:
+              nodes = leaves
+              for kind, name in [("Test Suite", "AtlasTests"), ("Unit test bundle", "BrainMapTests"),
+                                 ("Test Plan", "BrainMap")]:
+                  nodes = [dict(nodeType=kind, name=name, children=nodes, result="Passed")]
+              if passed(nodes) != verdict:
+                  raise SystemExit("Result parser self-check failed")
+          PY
+
+      - name: Stage once and verify the generated scheme and both files
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          (cd ios && STAGE_BRAIN_ATLAS=1 bash ci_scripts/ci_post_clone.sh)
+          shared=ios/BrainMap.xcodeproj/xcshareddata
+          git ls-files --error-unmatch "$shared/xcschemes/BrainMap.xcscheme"
+          git diff --exit-code --quiet HEAD -- "$shared"
+          changes=$(git status --porcelain --untracked-files=all --ignored -- "$shared")
+          [[ -z "$changes" ]]
+          cd ios/BrainMap/StagedAtlas
+          [[ -f BrainSurface.usdz && ! -L BrainSurface.usdz && -f manifest.json && ! -L manifest.json ]]
+          mesh=$(shasum -a 256 BrainSurface.usdz | cut -d' ' -f1)
+          manifest=$(shasum -a 256 manifest.json | cut -d' ' -f1)
+          echo "- Staged USDZ: $mesh" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Staged manifest: $manifest" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$mesh" == "$USDZ" && "$manifest" == "$MANIFEST" ]]
+
+      - name: Build fresh unsigned Debug test products
+        run: |
+          set -euo pipefail
+          root=$(mktemp -d "$RUNNER_TEMP/atlas.XXXXXX")
+          xcrun simctl list devices available -j > "$root/devices.json"
+          udid=$(python3 -I - "$root/devices.json" <<'PY'
+          import json, os, re, sys
+          devices = json.load(open(sys.argv[1]))["devices"]
+          choices = []
+          for runtime, entries in devices.items():
+              version = re.search(r"\.iOS-(\d+(?:-\d+)*)$", runtime)
+              if not version:
+                  continue
+              numbers = tuple(map(int, version[1].split("-")))
+              for device in entries:
+                  name = device["name"]
+                  if numbers[0] >= 26 and device["isAvailable"] and name.startswith("iPhone"):
+                      choices.append((name == "iPhone 17 Pro Max", numbers, name, device["udid"]))
+          if not choices:
+              sys.exit("No compatible iPhone Simulator")
+          _, version, model, udid = max(choices)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"- Simulator: {model}, iOS {'.'.join(map(str, version))}", file=summary)
+          print(udid)
+          PY
+          )
+          destination="platform=iOS Simulator,id=$udid"
+          echo "BUILD_ROOT=$root" >> "$GITHUB_ENV"
+          echo "DESTINATION=$destination" >> "$GITHUB_ENV"
+          xcodebuild build-for-testing -project ios/BrainMap.xcodeproj -scheme BrainMap \
+            -configuration Debug -derivedDataPath "$root" -destination "$destination" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            > "$root/build.log" 2>&1
+
+      - name: Audit the generated test host and packaged catalogue
+        run: |
+          python3 -I - <<'PY'
+          import hashlib, json, os, plistlib, runpy, sys
+          from pathlib import Path
+          from types import SimpleNamespace
+
+          root = Path(os.environ["BUILD_ROOT"]).resolve()
+          products = root / "Build/Products"
+          runs = list(products.glob("*.xctestrun"))
+          if len(runs) != 1 or runs[0].is_symlink():
+              sys.exit("Expected one generated test run")
+          run = runs[0]
+          plan = plistlib.loads(run.read_bytes())
+          if "TestConfigurations" in plan:
+              config, = plan["TestConfigurations"]
+              if not config.get("IsEnabled", True):
+                  sys.exit("Inactive configuration")
+              target, = config["TestTargets"]
+          else:
+              key, = [key for key in plan if key != "__xctestrun_metadata__"]
+              target = plan[key]
+              if key != "BrainMapTests":
+                  sys.exit("Unexpected test target")
+          if (target.get("BlueprintName", "BrainMapTests") != "BrainMapTests"
+                  or target.get("UseDestinationArtifacts") or not target.get("IsEnabled", True)):
+              sys.exit("Expected local BrainMapTests products")
+
+          app = products / "Debug-iphonesimulator/BrainMap.app"
+          tests = app / "PlugIns/BrainMapTests.xctest"
+          host = Path(target["TestHostPath"].replace("__TESTROOT__", str(products)))
+          bundle = Path(target["TestBundlePath"].replace("__TESTROOT__", str(products))
+                        .replace("__TESTHOST__", str(host)))
+          if (not app.is_dir() or not tests.is_dir() or host != app or bundle != tests
+                  or tests.resolve() != tests):
+              sys.exit("Unexpected test host or test bundle")
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          audit = runpy.run_path(str(temp / "audit.py"))
+          directory = audit["locate_pair"](app)
+          mesh = hashlib.sha256((directory / "BrainSurface.usdz").read_bytes()).hexdigest()
+          data = (directory / "manifest.json").read_bytes()
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(f"- Bundle: {directory.relative_to(root)}", file=summary)
+              print(f"- Bundled USDZ: {mesh}", file=summary)
+              print(f"- Bundled manifest: {hashlib.sha256(data).hexdigest()}", file=summary)
+          source = json.loads((temp / "source.json").read_bytes())["dataset"]
+          candidate = json.loads(Path("tools/atlas_pipeline/surface_spec.json").read_bytes())["dataset"]
+          if any(source[k] != candidate[k] for k in ("doi", "archiveSha256")):
+              sys.exit("Source pins differ from reviewed main")
+          audit["audit"](SimpleNamespace(app=app, usdz_sha256=os.environ["USDZ"],
+                         manifest_sha256=os.environ["MANIFEST"], dataset_doi=source["doi"],
+                         archive_sha256=source["archiveSha256"]))
+          names = [entry["entityName"] for entry in json.loads(data)["structures"]]
+          if any(names.count(n) != 1 for n in ("LeftHemisphere", "RightHemisphere", "LeftHippocampus")):
+              sys.exit("Missing or ambiguous expanded atlas records")
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"TEST_RUN={run}", file=env)
+          PY
+
+      - name: Run only the real staged ray and isolation case
+        run: |
+          set -euo pipefail
+          result="$BUILD_ROOT/staged.xcresult"
+          xcodebuild test-without-building -xctestrun "$TEST_RUN" -destination "$DESTINATION" \
+            -parallel-testing-enabled NO -only-testing:"$TEST_ID" -resultBundlePath "$result" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO > "$BUILD_ROOT/test.log" 2>&1
+          xcrun xcresulttool get test-results tests --path "$result" |
+            python3 -I "$RUNNER_TEMP/evidence.py"
+
+      - name: Report verdict
+        if: always()
+        run: |
+          echo "- Verdict: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" >> "$GITHUB_STEP_SUMMARY"
