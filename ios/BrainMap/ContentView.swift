@@ -55,6 +55,8 @@ struct InspectionState {
     var layers = AtlasLayers()
     private(set) var selection: AtlasStructureRecord?
     private(set) var panel: Panel?
+    private(set) var sliceEntry = SliceEntryState()
+    private(set) var sliceSession: UUID?
     var position = ViewportPosition()
     private var context: (camera: BrainCameraState, position: ViewportPosition)?
     var isolated: Bool { context != nil }
@@ -78,7 +80,7 @@ struct InspectionState {
         if reveal || selection?.id != current.id {
             restoreContext()
         }
-        panel = nil
+        closePanel()
         selection = current
         if reveal {
             layers.reveal(current)
@@ -112,20 +114,64 @@ struct InspectionState {
         selection = nil
     }
 
+    private mutating func closePanel() {
+        sliceEntry.dismiss()
+        sliceSession = nil
+        panel = nil
+    }
+
     mutating func togglePanel(_ next: Panel) {
-        if next == .layers { clearSelection() }
-        panel = panel == next ? nil : next
+        let closing = panel == next
+        closePanel()
+        guard !closing else { return }
+        switch next {
+        case .layers:
+            clearSelection()
+        case .slice:
+            // Capture the displayed pose, including an isolated subject's orbit.
+            sliceEntry.open(camera: camera, clip: clip)
+            sliceSession = UUID()
+        }
+        panel = next
+    }
+
+    var canResetSlices: Bool {
+        var reset = clip
+        reset.reset()
+        return sliceEntry.proposal != nil || clip != reset
+    }
+
+    @discardableResult
+    mutating func advanceSlice(positionMm: Float, session: UUID) -> Bool {
+        guard sliceSession == session else { return false }
+        return sliceEntry.commit(positionMm: positionMm, into: &clip)
+    }
+
+    mutating func overrideSlices(_ value: ClipPlaneState) {
+        // A delayed preview drag must not overwrite a manual axis or reset.
+        if sliceEntry.proposal != nil {
+            sliceEntry.dismiss()
+            sliceSession = UUID()
+        }
+        clip = value
+    }
+
+    mutating func resetSlices() {
+        guard canResetSlices else { return }
+        sliceEntry.dismiss()
+        if panel == .slice { sliceSession = UUID() }
+        clip.reset()
     }
 
     mutating func toggleExterior() {
         clearSelection()
-        panel = nil
+        closePanel()
         layers.toggleExterior()
     }
 
     mutating func reset() {
         clearSelection()
-        panel = nil
+        closePanel()
         position.centre()
         camera.apply(.reset)
         clip.reset()
@@ -235,8 +281,18 @@ struct ContentView: View {
         let height: CGFloat = inspection.panel == .layers ? 440 : 220
         let bottom = inspection.panel == .slice ? size.height - available.height : min(height, size.height * 0.5)
         return ScrollView {
-            if inspection.panel == .slice {
-                ClipControlsView(clipState: $inspection.clip, position: $inspection.position)
+            if inspection.panel == .slice, let session = inspection.sliceSession {
+                ClipControlsView(
+                    clipState: Binding(
+                        get: { inspection.clip },
+                        set: { if inspection.sliceSession == session { inspection.overrideSlices($0) } }
+                    ),
+                    position: $inspection.position,
+                    proposal: inspection.sliceEntry.proposal,
+                    advance: { inspection.advanceSlice(positionMm: $0, session: session) },
+                    canReset: inspection.canResetSlices,
+                    reset: { if inspection.sliceSession == session { inspection.resetSlices() } }
+                )
             } else if let manifest = scene.manifest {
                 if inspection.panel == .layers {
                     LayerPanel(manifest: manifest, layers: $inspection.layers)
