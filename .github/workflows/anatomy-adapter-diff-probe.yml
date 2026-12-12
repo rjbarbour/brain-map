@@ -89,7 +89,7 @@ jobs:
           def verify_remote():
               refs = {
                   "refs/heads/main": base,
-                  "refs/heads/codex/issue-156-anatomy-adapter-diff-probe": harness,
+                  "refs/heads/codex/issue-167-anatomy-adapter-diff-probe": harness,
               }
               if not self_test:
                   refs[f"refs/pull/{pr}/head"] = head
