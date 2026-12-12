@@ -1,0 +1,141 @@
+name: Disposable Swift diff probe
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+    paths: [.github/workflows/swift-diff-probe.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: swift-diff-probe-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    if: >-
+      github.repository == 'rjbarbour/brain-map' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/issue-143-swift-diff-probe' &&
+      github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: Check out only the control branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Inspect the pinned PR as Git objects without checking out its files
+        shell: bash
+        run: |
+          python3 -I - <<'PY'
+          import os, plistlib, re, subprocess, sys
+
+          # The only four pins changed for subsequent candidates.
+          issue, pr = 141, 142
+          head = "4719984290437f4c990fd0525c47e00a590f2060"
+          base = "f3999a1d665949943a88d526c4b5c02010e4eb89"
+
+          control = ".github/workflows/swift-diff-probe.yml"
+          root = "ios/BrainMap/"
+          content = root + "ContentView.swift"
+          layers = root + "Atlas/AtlasLayers.swift"
+          inspection = root + "Inspection/"
+          tests = "ios/BrainMapTests/"
+          # A = new regular file, M = modified regular file.
+          scopes = {
+              141: ("surroundings", {
+                  content: "M", layers: "M",
+                  inspection + "AtlasPanels.swift": "M",
+                  inspection + "AtlasPicker.swift": "M",
+                  tests + "SurroundingsTests.swift": "A",
+              }),
+              95: ("exterior-labels", {
+                  content: "M", layers: "M",
+                  inspection + "ExteriorLabelOverlay.swift": "A",
+                  inspection + "ExteriorLabelSampling.swift": "A",
+                  tests + "ExteriorLabelOverlayTests.swift": "A",
+                  tests + "ExteriorLabelSamplingTests.swift": "A",
+              }),
+              133: ("about-loading", {
+                  content: "M", tests + "AtlasInfoTests.swift": "M",
+              }),
+              111: ("offline-anatomy", {
+                  inspection + "AnatomyContentV1.swift": "A",
+                  tests + "AnatomyContentV1Tests.swift": "A",
+              }),
+          }
+
+          def require(ok, reason):
+              if not ok:
+                  sys.exit("FAILED: " + reason)
+
+          def git(*args):
+              return subprocess.run(
+                  ["git", "--no-pager", *args], check=True, capture_output=True,
+                  timeout=45, env={**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+              ).stdout
+
+          def allowed_text(data):
+              # Fixed file allowlists exclude assets and signing files. Scan text too.
+              return b"\0" not in data and bool(data.decode("utf-8").strip()) and not re.search(
+                  rb"-----BEGIN [A-Z ]*PRIVATE KEY-----|gh[pousr]_[A-Za-z0-9]{36}|github_pat_[A-Za-z0-9_]{22,}|"
+                  rb"AKIA[A-Z0-9]{16}|(?:api[_-]?key|password|access[_-]?token)\s*[:=]\s*['\"][^'\"]{8,}",
+                  data, re.I
+              )
+
+          def blob(path, mode=b"100644"):
+              require(git("ls-tree", "HEAD", "--", path).startswith(mode + b" blob "), "file mode")
+              return git("show", "HEAD:" + path)
+
+          def check_diff(expected):
+              span = "origin/main...HEAD"
+              git("diff", "--check", span, "--")
+              paths = git("diff", "--name-only", "-z", "--no-renames", span, "--")
+              require(sorted(paths.split(b"\0")) == sorted([b""] + [p.encode() for p in expected]), "paths")
+              for path, status in expected.items():
+                  require(git("diff", "--name-status", "--no-renames", span, "--", path)
+                          == f"{status}\t{path}\n".encode(), "change type")
+                  require(allowed_text(blob(path)), "file hygiene")
+
+          def verify_remote():
+              refs = {
+                  "refs/heads/main": base,
+                  "refs/heads/codex/issue-143-swift-diff-probe": harness,
+                  f"refs/pull/{pr}/head": head,
+                  f"refs/heads/codex/issue-{issue}-{suffix}": head,
+              }
+              lines = git("ls-remote", "origin", *refs).decode().splitlines()
+              require(sorted(lines) == sorted(f"{sha}\t{ref}" for ref, sha in refs.items()), "live pins")
+
+          try:
+              suffix, scope = scopes[issue]
+              require(type(pr) is int and pr > 0 and all(re.fullmatch("[0-9a-f]{40}", x)
+                      for x in (head, base)), "pins")
+              harness = git("rev-parse", "HEAD").decode().strip()
+              verify_remote()
+              require(git("rev-parse", "origin/main").decode().strip() == base, "base")
+              require(not allowed_text(b"x\0y") and not allowed_text(b"ghp_" + b"x"*36), "negative controls")
+              check_diff({control: "A"})
+              print("Control scope and negative controls passed", harness, flush=True)
+              # Change only the ephemeral detached HEAD. Never switch, source or build the target.
+              git("update-ref", "--no-deref", "HEAD", head, harness)
+              require(git("rev-parse", "HEAD").decode().strip() == head, "head")
+              check_diff(scope)
+              plistlib.loads(blob(root + "PrivacyInfo.xcprivacy"))
+              project = blob("ios/project.yml")
+              require(re.findall(rb"(?m)^[ \t]*INFOPLIST_KEY_ITSAppUsesNonExemptEncryption:[ \t]*(.*)$",
+                                 project) == [b"NO"], "encryption")
+              blob("ios/ci_scripts/ci_post_clone.sh", b"100755")
+              verify_remote()
+              print(f"PASS issue={issue} PR={pr} head={head} base={base} files={len(scope)}")
+              for path in sorted(scope):
+                  print(scope[path], path)
+          except Exception:
+              sys.exit("FAILED: Git, encoding, configuration or input validation")
+          PY
