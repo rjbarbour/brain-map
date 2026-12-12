@@ -53,7 +53,7 @@ def compare_shell_sampling(labels, affine, shell_ids, target_mm) -> dict:
 
     def measure(grid, stride):
         spacing = tuple((voxel_mm * stride).tolist())
-        dz = target_mm if grid is not labels else spacing[2]
+        dz = spacing[2]
         by_id = {}
         for label in ids:
             z = np.nonzero(grid == label)[2]
