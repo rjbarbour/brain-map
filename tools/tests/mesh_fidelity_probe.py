@@ -118,5 +118,5 @@ def measure_fidelity(mask, affine, vertices, faces) -> Fidelity:
         source_centroid_mm=tuple(source_centroid),
         mesh_centroid_mm=tuple(mesh_centroid),
         centroid_drift_mm=float(np.linalg.norm(mesh_centroid - source_centroid)),
-        matched_components=min(len(shells), count),
+        matched_components=_matches(shells, centres, labels[mask], count),
     )
