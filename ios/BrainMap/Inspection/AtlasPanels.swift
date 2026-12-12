@@ -92,8 +92,14 @@ struct StructureInspector: View {
         .padding(16)
     }
 
+    // Reserve the endpoint announcements for completely hidden or restored peers.
+    private var percentage: String {
+        if surroundings > 0 && surroundings < 0.01 { return "Less than 1%" }
+        if surroundings > 0.99 && surroundings < 1 { return "Over 99%" }
+        return surroundings.formatted(.percent.precision(.fractionLength(0)))
+    }
+
     private var surroundingsControl: some View {
-        let percentage = surroundings.formatted(.percent.precision(.fractionLength(0)))
         return VStack(alignment: .leading, spacing: 0) {
             Text("Surroundings · \(percentage)")
                 .font(.subheadline.weight(.medium))
