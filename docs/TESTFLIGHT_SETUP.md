@@ -41,15 +41,14 @@
 
 ## 3. GitHub Repository Secrets
 
-Open `https://github.com/rjbarbour/brain-map/settings/secrets/actions` and add these **5 Repository secrets**:
+Open `https://github.com/rjbarbour/brain-map/settings/secrets/actions` and add these **4 Repository secrets** (matching `phrase-prism`; the bundle ID `ai.digitalmercenaries.brain-map` is compiled from `ios/project.yml`):
 
 | Secret Name | Value |
 | --- | --- |
-| `IOS_BUNDLE_ID` | `ai.digitalmercenaries.brain-map` |
 | `APPLE_TEAM_ID` | 10-character Team ID from Step 1 |
-| `APP_STORE_CONNECT_ISSUER_ID` | Issuer ID UUID from Step 2 |
-| `APP_STORE_CONNECT_KEY_ID` | 10-character Key ID from Step 2 |
-| `APP_STORE_CONNECT_PRIVATE_KEY` | Full contents of `AuthKey_<KEY_ID>.p8` (open in iPhone Files → Select All → Copy; raw PEM text or base64 both work) |
+| `ASC_ISSUER_ID` | Issuer ID UUID from Step 2 |
+| `ASC_KEY_ID` | 10-character Key ID from Step 2 |
+| `ASC_KEY_P8` | Raw PEM contents of `AuthKey_<KEY_ID>.p8` including `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` lines (not base64-encoded) |
 
 ---
 

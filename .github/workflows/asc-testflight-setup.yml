@@ -1,0 +1,215 @@
+# Dispatch-only App Store Connect TestFlight Internal Testing sync for BrainMap.
+#
+# Idempotently ensures an Internal Testing beta group with automatic distribution
+# exists for ai.digitalmercenaries.brain-map, ensures eligible App Store Connect
+# team users are enrolled in that group, and reports the latest build status.
+#
+# Runs on ubuntu-latest (no macOS minutes). Because this repository is public,
+# logs never print secrets, raw emails, or personal names.
+name: ASC TestFlight Setup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: asc-testflight-setup
+  cancel-in-progress: false
+
+jobs:
+  sync-internal-testing:
+    name: Sync TestFlight Internal Testing
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Validate required secrets
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          for var in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [ -z "${!var}" ]; then
+              echo "::error::Missing required secret: $var"
+              exit 1
+            fi
+          done
+
+      - name: Install PyJWT and cryptography
+        run: python3 -m pip install --quiet "PyJWT[crypto]" requests
+
+      - name: Sync TestFlight Internal Testing via App Store Connect API
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: ai.digitalmercenaries.brain-map
+          INTERNAL_GROUP_NAME: Internal
+        run: |
+          python3 - <<'PY'
+          import os
+          import sys
+          import time
+          import jwt
+          import requests
+
+          BASE = "https://api.appstoreconnect.apple.com/v1"
+          key_id = os.environ["ASC_KEY_ID"].strip()
+          issuer_id = os.environ["ASC_ISSUER_ID"].strip()
+          private_key = os.environ["ASC_KEY_P8"]
+          bundle_id = os.environ["BUNDLE_ID"]
+          group_name = os.environ["INTERNAL_GROUP_NAME"]
+
+          now = int(time.time())
+          token = jwt.encode(
+              {"iss": issuer_id, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+              private_key,
+              algorithm="ES256",
+              headers={"kid": key_id, "typ": "JWT"},
+          )
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Content-Type": "application/json",
+          }
+
+          def api(method, path, params=None, payload=None, ok=(200, 201, 204)):
+              url = path if path.startswith("http") else f"{BASE}{path}"
+              resp = requests.request(method, url, headers=headers, params=params, json=payload, timeout=30)
+              if resp.status_code not in ok:
+                  try:
+                      errs = resp.json().get("errors", [])
+                      summary = "; ".join(f"{e.get('status')} {e.get('code')}: {e.get('title')} - {e.get('detail')}" for e in errs)
+                  except Exception:
+                      summary = f"HTTP {resp.status_code}"
+                  raise RuntimeError(f"{method} {path} failed ({resp.status_code}): {summary}")
+              return resp.json() if resp.text else {}
+
+          # 1. Look up the app
+          apps = api("GET", "/apps", params={"filter[bundleId]": bundle_id}).get("data", [])
+          if not apps:
+              print(f"::error::No App Store Connect app found for bundle ID {bundle_id}.")
+              sys.exit(1)
+          app = apps[0]
+          app_id = app["id"]
+          print(f"App found: {app['attributes'].get('name')} ({bundle_id})")
+
+          # 2. Check recent builds
+          builds = api("GET", "/builds", params={"filter[app]": app_id, "sort": "-uploadedDate", "limit": 5}).get("data", [])
+          print(f"Recent builds count: {len(builds)}")
+          for b in builds:
+              attrs = b.get("attributes", {})
+              print(
+                  f"  - build={attrs.get('version')} "
+                  f"state={attrs.get('processingState')} "
+                  f"expired={attrs.get('expired')} "
+                  f"usesNonExemptEncryption={attrs.get('usesNonExemptEncryption')} "
+                  f"minOs={attrs.get('minOsVersion')}"
+              )
+              if attrs.get("processingState") == "VALID" and attrs.get("usesNonExemptEncryption") is None:
+                  print(f"    Setting usesNonExemptEncryption=false on build {attrs.get('version')}")
+                  api(
+                      "PATCH",
+                      f"/builds/{b['id']}",
+                      payload={
+                          "data": {
+                              "type": "builds",
+                              "id": b["id"],
+                              "attributes": {"usesNonExemptEncryption": False},
+                          }
+                      },
+                  )
+
+          # 3. Find or create an Internal Testing beta group with automatic distribution
+          groups = api("GET", f"/apps/{app_id}/betaGroups").get("data", [])
+          internal_groups = [g for g in groups if g.get("attributes", {}).get("isInternalGroup")]
+          if internal_groups:
+              group = internal_groups[0]
+              g_attrs = group.get("attributes", {})
+              print(
+                  f"Existing internal group found: '{g_attrs.get('name')}' "
+                  f"(hasAccessToAllBuilds={g_attrs.get('hasAccessToAllBuilds')})"
+              )
+          else:
+              print(f"Creating internal beta group '{group_name}' with automatic distribution...")
+              created = api(
+                  "POST",
+                  "/betaGroups",
+                  payload={
+                      "data": {
+                          "type": "betaGroups",
+                          "attributes": {
+                              "name": group_name,
+                              "isInternalGroup": True,
+                              "hasAccessToAllBuilds": True,
+                          },
+                          "relationships": {
+                              "app": {"data": {"type": "apps", "id": app_id}},
+                          },
+                      }
+                  },
+              )
+              group = created["data"]
+              print(f"Created internal beta group '{group_name}'.")
+
+          group_id = group["id"]
+
+          # 4. Inspect current testers in the internal group
+          existing_testers = api("GET", f"/betaGroups/{group_id}/betaTesters").get("data", [])
+          existing_emails = {
+              (t.get("attributes", {}).get("email") or "").lower()
+              for t in existing_testers
+          }
+          print(f"Current testers in internal group: {len(existing_testers)}")
+
+          # 5. Enroll eligible App Store Connect team users not yet in the internal group
+          eligible_roles = {"ADMIN", "ACCOUNT_HOLDER", "APP_MANAGER", "DEVELOPER", "MARKETING"}
+          users = api("GET", "/users", params={"limit": 50}).get("data", [])
+          added = 0
+          for u in users:
+              u_attrs = u.get("attributes", {})
+              roles = set(u_attrs.get("roles", []))
+              email = (u_attrs.get("username") or "").strip()
+              if not email or not (roles & eligible_roles):
+                  continue
+              if email.lower() in existing_emails:
+                  continue
+
+              # Check if a betaTester record already exists for this email
+              found = api("GET", "/betaTesters", params={"filter[email]": email}).get("data", [])
+              if found:
+                  tester_id = found[0]["id"]
+                  api(
+                      "POST",
+                      f"/betaGroups/{group_id}/relationships/betaTesters",
+                      payload={"data": [{"type": "betaTesters", "id": tester_id}]},
+                      ok=(200, 201, 204),
+                  )
+              else:
+                  api(
+                      "POST",
+                      "/betaTesters",
+                      payload={
+                          "data": {
+                              "type": "betaTesters",
+                              "attributes": {
+                                  "email": email,
+                                  "firstName": u_attrs.get("firstName") or "Internal",
+                                  "lastName": u_attrs.get("lastName") or "Tester",
+                              },
+                              "relationships": {
+                                  "betaGroups": {"data": [{"type": "betaGroups", "id": group_id}]},
+                              },
+                          }
+                      },
+                      ok=(200, 201),
+                  )
+              added += 1
+              print(f"Enrolled team user (roles={sorted(roles)}) into internal group.")
+
+          final_testers = api("GET", f"/betaGroups/{group_id}/betaTesters").get("data", [])
+          print(f"Sync complete. Newly enrolled: {added}. Total testers in internal group: {len(final_testers)}.")
+          PY
