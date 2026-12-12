@@ -1,6 +1,50 @@
 import RealityKit
 import SwiftUI
 
+/// Keep the gesture surface fixed. Extra render space on the displaced side
+/// lets a zoomed landmark scroll back into view without changing the orbit pivot.
+struct ViewportGeometry {
+    let size: CGSize
+    private let shift: CGFloat
+
+    init(size: CGSize, position: ViewportPosition) {
+        self.size = size
+        shift = size.height * CGFloat(position.fraction)
+    }
+
+    var renderSize: CGSize {
+        CGSize(width: size.width, height: size.height + 2 * abs(shift))
+    }
+
+    var renderCenter: CGPoint {
+        CGPoint(x: size.width / 2, y: size.height / 2 + shift)
+    }
+
+    func localPoint(_ point: CGPoint) -> CGPoint? {
+        guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
+        return CGPoint(x: point.x, y: point.y + abs(shift) - shift)
+    }
+
+    static let drawerInset: CGFloat = 14
+
+    static func isWide(_ size: CGSize) -> Bool {
+        size.width >= 600 && size.width > size.height
+    }
+
+    static func sideWidth(in workspace: CGSize) -> CGFloat {
+        min(400, workspace.width * 0.45)
+    }
+
+    static func sliceViewport(in workspace: CGSize) -> CGSize {
+        if isWide(workspace) {
+            let side = sideWidth(in: workspace) + 2 * drawerInset
+            return CGSize(width: workspace.width - side, height: workspace.height)
+        }
+        let bottom = min(320, workspace.height * 0.5)
+        return CGSize(width: workspace.width, height: workspace.height - bottom)
+    }
+}
+
 /// The inspector and the rendered highlight share one record from the current catalogue.
 @MainActor
 struct InspectionState {
@@ -11,8 +55,9 @@ struct InspectionState {
     var layers = AtlasLayers()
     private(set) var selection: AtlasStructureRecord?
     private(set) var panel: Panel?
-    private var contextCamera: BrainCameraState?
-    var isolated: Bool { contextCamera != nil }
+    var position = ViewportPosition()
+    private var context: (camera: BrainCameraState, position: ViewportPosition)?
+    var isolated: Bool { context != nil }
 
     mutating func load(_ result: AtlasLoadResult) -> AtlasScene {
         self = InspectionState()
@@ -38,6 +83,7 @@ struct InspectionState {
         if reveal {
             layers.reveal(current)
             clip.reset()
+            position.centre()
             camera.apply(.reset)
         }
     }
@@ -48,15 +94,17 @@ struct InspectionState {
             return
         }
         guard !isolated, let selection, scene.canIsolate(selection, camera: camera) else { return }
-        contextCamera = camera
+        context = (camera, position)
+        position.centre()
         camera.scale = 1
         camera.magnifyScale = 1
     }
 
     private mutating func restoreContext() {
-        guard let contextCamera else { return }
-        camera = contextCamera
-        self.contextCamera = nil
+        guard let context else { return }
+        camera = context.camera
+        position = context.position
+        self.context = nil
     }
 
     mutating func clearSelection() {
@@ -65,7 +113,7 @@ struct InspectionState {
     }
 
     mutating func togglePanel(_ next: Panel) {
-        clearSelection()
+        if next == .layers { clearSelection() }
         panel = panel == next ? nil : next
     }
 
@@ -78,6 +126,7 @@ struct InspectionState {
     mutating func reset() {
         clearSelection()
         panel = nil
+        position.centre()
         camera.apply(.reset)
         clip.reset()
         layers = AtlasLayers()
@@ -161,7 +210,7 @@ struct ContentView: View {
 
     private func workspace(_ scene: AtlasScene) -> some View {
         GeometryReader { proxy in
-            let wide = proxy.size.width >= 600 && proxy.size.width > proxy.size.height
+            let wide = ViewportGeometry.isWide(proxy.size)
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
                 InspectionViewport(scene: scene, inspection: $inspection)
@@ -182,10 +231,12 @@ struct ContentView: View {
     }
 
     private func drawer(_ scene: AtlasScene, wide: Bool, size: CGSize) -> some View {
-        let height: CGFloat = inspection.panel == .layers ? 440 : inspection.panel == .slice ? 320 : 220
+        let available = ViewportGeometry.sliceViewport(in: size)
+        let height: CGFloat = inspection.panel == .layers ? 440 : 220
+        let bottom = inspection.panel == .slice ? size.height - available.height : min(height, size.height * 0.5)
         return ScrollView {
             if inspection.panel == .slice {
-                ClipControlsView(clipState: $inspection.clip)
+                ClipControlsView(clipState: $inspection.clip, position: $inspection.position)
             } else if let manifest = scene.manifest {
                 if inspection.panel == .layers {
                     LayerPanel(manifest: manifest, layers: $inspection.layers)
@@ -207,10 +258,10 @@ struct ContentView: View {
         .id(inspection.panel)
         .scrollBounceBehavior(.basedOnSize)
         .frame(maxWidth: 420)
-        .frame(width: wide ? min(400, size.width * 0.45) : nil,
-               height: wide ? nil : min(height, size.height * 0.5))
+        .frame(width: wide ? ViewportGeometry.sideWidth(in: size) : nil,
+               height: wide ? nil : bottom)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24))
-        .padding(.horizontal, 14)
+        .padding(.horizontal, ViewportGeometry.drawerInset)
     }
 
     private func controls(_ scene: AtlasScene) -> some View {
@@ -297,6 +348,7 @@ private struct InspectionViewport: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let geometry = ViewportGeometry(size: proxy.size, position: inspection.position)
             RealityView { content in
                 content.camera = .virtual
                 content.add(scene.lens)
@@ -304,37 +356,40 @@ private struct InspectionViewport: View {
                 content.add(BrainMapScene.makeLightingRig())
                 projection = content
             } update: { _ in
-                scene.lens.camera.fieldOfViewOrientation =
-                    proxy.size.width < proxy.size.height ? .horizontal : .vertical
                 scene.update(camera: inspection.camera, clip: inspection.clip, layers: inspection.layers,
-                             selected: inspection.selection, isolated: inspection.isolated)
+                             selected: inspection.selection, isolated: inspection.isolated, viewport: proxy.size)
             }
-            .overlay {
-                Color.clear.contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 5)
-                        .onChanged { value in
-                            inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
-                                                         translationHeight: Float(value.translation.height))
-                        }
-                        .onEnded { _ in inspection.camera.commitDrag() })
-                    .simultaneousGesture(MagnifyGesture()
-                        .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
-                        .onEnded { _ in inspection.camera.commitMagnification() })
-                    .gesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
-                        .onEnded { gesture in
-                            switch gesture {
-                            case .first:
-                                inspection.camera.apply(.reset)
-                            case .second(let event):
-                                guard let ray = projection?.ray(through: event.location, in: .local, to: .scene) else {
-                                    inspection.clearSelection()
-                                    return
-                                }
-                                let hit = scene.pick(origin: ray.origin, direction: ray.direction)
-                                inspection.select(hit, in: scene)
+            .frame(width: geometry.renderSize.width, height: geometry.renderSize.height)
+            .position(geometry.renderCenter)
+            .allowsHitTesting(false)
+
+            Color.clear
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 5)
+                    .onChanged { value in
+                        inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
+                                                     translationHeight: Float(value.translation.height))
+                    }
+                    .onEnded { _ in inspection.camera.commitDrag() })
+                .simultaneousGesture(MagnifyGesture()
+                    .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
+                    .onEnded { _ in inspection.camera.commitMagnification() })
+                .gesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first:
+                            inspection.camera.apply(.reset)
+                        case .second(let event):
+                            guard let point = geometry.localPoint(event.location),
+                                  let ray = projection?.ray(through: point, in: .local, to: .scene) else {
+                                inspection.clearSelection()
+                                return
                             }
-                        })
-            }
+                            let hit = scene.pick(origin: ray.origin, direction: ray.direction)
+                            inspection.select(hit, in: scene)
+                        }
+                    })
         }
         .clipped()
     }
