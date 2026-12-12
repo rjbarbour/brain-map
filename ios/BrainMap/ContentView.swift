@@ -348,6 +348,7 @@ private struct InspectionViewport: View {
 
     var body: some View {
         GeometryReader { proxy in
+            let geometry = ViewportGeometry(size: proxy.size, position: inspection.position)
             RealityView { content in
                 content.camera = .virtual
                 content.add(scene.lens)
@@ -355,37 +356,40 @@ private struct InspectionViewport: View {
                 content.add(BrainMapScene.makeLightingRig())
                 projection = content
             } update: { _ in
-                scene.lens.camera.fieldOfViewOrientation =
-                    proxy.size.width < proxy.size.height ? .horizontal : .vertical
                 scene.update(camera: inspection.camera, clip: inspection.clip, layers: inspection.layers,
-                             selected: inspection.selection, isolated: inspection.isolated)
+                             selected: inspection.selection, isolated: inspection.isolated, viewport: proxy.size)
             }
-            .overlay {
-                Color.clear.contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 5)
-                        .onChanged { value in
-                            inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
-                                                         translationHeight: Float(value.translation.height))
-                        }
-                        .onEnded { _ in inspection.camera.commitDrag() })
-                    .simultaneousGesture(MagnifyGesture()
-                        .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
-                        .onEnded { _ in inspection.camera.commitMagnification() })
-                    .gesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
-                        .onEnded { gesture in
-                            switch gesture {
-                            case .first:
-                                inspection.camera.apply(.reset)
-                            case .second(let event):
-                                guard let ray = projection?.ray(through: event.location, in: .local, to: .scene) else {
-                                    inspection.clearSelection()
-                                    return
-                                }
-                                let hit = scene.pick(origin: ray.origin, direction: ray.direction)
-                                inspection.select(hit, in: scene)
+            .frame(width: geometry.renderSize.width, height: geometry.renderSize.height)
+            .position(geometry.renderCenter)
+            .allowsHitTesting(false)
+
+            Color.clear
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 5)
+                    .onChanged { value in
+                        inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
+                                                     translationHeight: Float(value.translation.height))
+                    }
+                    .onEnded { _ in inspection.camera.commitDrag() })
+                .simultaneousGesture(MagnifyGesture()
+                    .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
+                    .onEnded { _ in inspection.camera.commitMagnification() })
+                .gesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first:
+                            inspection.camera.apply(.reset)
+                        case .second(let event):
+                            guard let point = geometry.localPoint(event.location),
+                                  let ray = projection?.ray(through: point, in: .local, to: .scene) else {
+                                inspection.clearSelection()
+                                return
                             }
-                        })
-            }
+                            let hit = scene.pick(origin: ray.origin, direction: ray.direction)
+                            inspection.select(hit, in: scene)
+                        }
+                    })
         }
         .clipped()
     }

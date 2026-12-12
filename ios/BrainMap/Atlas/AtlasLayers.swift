@@ -1,5 +1,6 @@
 import RealityKit
 import UIKit
+import simd
 
 struct AtlasLayers: Equatable {
     static let outerTiers = ["cortex", "cerebellum", "brainstem_shell"]
@@ -62,6 +63,27 @@ final class AtlasScene {
     private var displayedClip: ClipPlaneState
     private var layers = AtlasLayers()
     private var isolatedID: String?
+    private lazy var referenceVertices: [SIMD3<Float>] = {
+        // Both the atlas and procedural preview use static geometry. Cache the
+        // entire uncut shape in root space, independent of visibility and zoom.
+        var points = [SIMD3<Float>]()
+        var pending = [root]
+        while let node = pending.popLast() {
+            pending.append(contentsOf: node.children)
+            guard let mesh = node.components[ModelComponent.self]?.mesh else { continue }
+            let transform = node.transformMatrix(relativeTo: root)
+            for model in mesh.contents.models {
+                for part in model.parts {
+                    for vertex in part.positions.elements {
+                        let p = transform * SIMD4<Float>(vertex, 1)
+                        points.append([p.x, p.y, p.z])
+                    }
+                }
+            }
+        }
+        return points
+    }()
+    private var projection: (rotation: SIMD4<Float>, low: SIMD2<Float>, high: SIMD2<Float>)?
     private var highlight: (id: String, node: Entity, materials: [any RealityKit.Material])?
 
     init(result: AtlasLoadResult, clip: ClipPlaneState) {
@@ -94,7 +116,7 @@ final class AtlasScene {
     }
 
     func update(camera: BrainCameraState, clip: ClipPlaneState, layers: AtlasLayers,
-                selected: AtlasStructureRecord? = nil, isolated: Bool = false) {
+                selected: AtlasStructureRecord? = nil, isolated: Bool = false, viewport: CGSize = .zero) {
         if highlight?.id != selected?.id {
             setHighlight(selected?.id)
         }
@@ -103,6 +125,7 @@ final class AtlasScene {
         root.orientation = camera.rotation
         root.scale = .init(repeating: framing?.scale ?? camera.effectiveScale)
         root.position = framing?.translation ?? .zero
+        updateLens(viewport: viewport, rotation: camera.rotation, isolated: framing != nil)
         if canClip, displayedClip != clip {
             displayedClip = clip
             ClipMaterialController.updateUniform(clip.shaderUniform, on: root)
@@ -120,6 +143,42 @@ final class AtlasScene {
             isolatedID = only
             self.layers = effective
         }
+    }
+
+    private func updateLens(viewport: CGSize, rotation: simd_quatf, isolated: Bool) {
+        let width = Double(viewport.width), height = Double(viewport.height)
+        guard width > 0, height > 0, width.isFinite, height.isFinite else { return }
+        // Adjust focal length, not model depth. This scales every projected
+        // point equally and keeps deliberate pinch and isolation independent.
+        let focal = min(width, height) / (2 * tan(11 * Double.pi / 180))
+        var multiplier = 1.0
+        if !isolated {
+            if projection?.rotation != rotation.vector {
+                let matrix = simd_float3x3(rotation)
+                let distance = lens.position.z
+                var low = SIMD2<Float>(repeating: .infinity)
+                var high = -low
+                for vertex in referenceVertices {
+                    let p = matrix * vertex
+                    let point = SIMD2<Float>(p.x, -p.y) / (distance - p.z)
+                    low = simd_min(low, point)
+                    high = simd_max(high, point)
+                }
+                projection = (rotation.vector, low, high)
+            }
+            if let projection {
+                multiplier = WholeBrainFraming.resolve(
+                    width: width, height: height,
+                    minX: Double(projection.low.x) * focal, maxX: Double(projection.high.x) * focal,
+                    minY: Double(projection.low.y) * focal, maxY: Double(projection.high.y) * focal,
+                    margin: 12
+                )?.multiplier ?? 1
+            }
+        }
+        // The render surface can extend vertically beyond the gesture area.
+        // Width is unchanged, so a horizontal angle preserves the desired scale.
+        lens.camera.fieldOfViewOrientation = .horizontal
+        lens.camera.fieldOfViewInDegrees = Float(360 / Double.pi * atan(width / (2 * focal * multiplier)))
     }
 
     private func node(for id: String) -> Entity? {
