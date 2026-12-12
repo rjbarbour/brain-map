@@ -70,7 +70,8 @@ def rejected(result, code=1, *, reason=None):
         assert result.stderr == reason + "\n"
 
 
-@pytest.mark.parametrize("folder,count,version", [("", 4, "1.0.0"), ("StagedAtlas", 8, "1.2.3")])
+@pytest.mark.parametrize("folder,count", [("", 4), ("StagedAtlas", 8)])
+@pytest.mark.parametrize("version", ["1.0.0", "1.1.0", "1.2.3", "1.12.34"])
 def test_accepts_one_pair_without_changing_bundle(app, folder, count, version):
     manifest = json.dumps(metadata(count, version)).encode()
     pins = package(app, folder, manifest)
@@ -79,6 +80,19 @@ def test_accepts_one_pair_without_changing_bundle(app, folder, count, version):
     result = audit(app, pins)
     assert (result.returncode, result.stdout, result.stderr) == (0, "OK\n", "")
     assert {path: path.read_bytes() for path in app.rglob("*") if path.is_file()} == expected
+
+
+@pytest.mark.parametrize("folder", ["", "StagedAtlas"])
+@pytest.mark.parametrize("version", [
+    "1.0", "1.23", "1.0.", "1..0", "1.0.0.1", "1.0.0\n",
+    "1.\u0660.0", "1.0.\u0660",  # Non-ASCII decimal digits.
+])
+def test_rejects_invalid_schema_version(app, folder, version):
+    manifest = json.dumps(metadata(version=version)).encode()
+    pins = package(app, folder, manifest)
+    rejected(audit(app, pins), reason="INVALID_SCHEMA")
+    assert (app / folder / MANIFEST).read_bytes() == manifest
+    assert (app / folder / MESH).read_bytes() == MESH_BYTES
 
 
 @pytest.mark.parametrize("name", [MESH, MANIFEST])
