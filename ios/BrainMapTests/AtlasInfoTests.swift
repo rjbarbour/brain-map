@@ -16,6 +16,16 @@ final class AtlasInfoTests: XCTestCase {
         assertVersionAndWarning(content)
     }
 
+    func testExpandedNextBrainDisclosesMirroringAndSimplification() throws {
+        let manifest = try makeManifest(doi: "10.5522/04/24243835", name: "NextBrain")
+        let content = AtlasInfoContent(manifest: manifest)
+
+        XCTAssertEqual(content.dataset?.name, "NextBrain")
+        XCTAssertTrue(content.description.lowercased().contains("mirrored"))
+        XCTAssertTrue(content.description.lowercased().contains("simplified"))
+        assertVersionAndWarning(content)
+    }
+
     func testDOIFollowsTheLoadedManifest() throws {
         let doi = "10.1234/stub.42"
         let content = AtlasInfoContent(manifest: try makeManifest(doi: doi))

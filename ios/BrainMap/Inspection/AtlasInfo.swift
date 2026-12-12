@@ -9,7 +9,7 @@ struct AtlasInfoContent {
     init(manifest: AtlasManifest?) {
         dataset = manifest?.dataset
         switch dataset?.name {
-        case "NextBrain CC0 Surface":
+        case "NextBrain CC0 Surface", "NextBrain":
             description = "This simplified model uses one hemisphere mirrored across the midline. It omits fine detail and differences between the two sides."
         case nil:
             description = "No atlas is loaded. This procedural preview uses illustrative shapes to represent parts of the brain."
