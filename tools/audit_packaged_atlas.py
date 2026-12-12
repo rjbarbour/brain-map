@@ -3,18 +3,20 @@
 import argparse
 import hashlib
 import json
-from pathlib import Path
 import re
 import stat
 import sys
+from pathlib import Path
 
 
 MESH = "BrainSurface.usdz"
 MANIFEST = "manifest.json"
 PAYLOAD_SUFFIXES = (
     ".usd", ".usda", ".usdc", ".usdz", ".glb", ".gltf", ".obj", ".stl",
-    ".ply", ".vtk", ".vtp", ".dae", ".fbx", ".scn", ".nii", ".mgh",
-    ".mgz", ".gii", ".trk", ".tck", ".nrrd", ".mnc", ".img", ".hdr",
+    ".ply", ".off", ".vtk", ".vtp", ".vtu", ".dae", ".fbx", ".scn",
+    ".surf", ".pial", ".white", ".inflated", ".sphere", ".gii", ".trk", ".tck",
+    ".nii", ".mgh", ".mgz", ".nrrd", ".nhdr", ".mnc", ".img", ".hdr",
+    ".mha", ".mhd", ".dcm", ".mif",
 )
 
 

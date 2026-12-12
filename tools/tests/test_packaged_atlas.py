@@ -62,10 +62,12 @@ def audit(app, pins, *extra):
     )
 
 
-def rejected(result, code=1):
+def rejected(result, code=1, *, reason=None):
     assert result.returncode == code
     assert result.stdout == ""
     assert re.fullmatch(r"[A-Z][A-Z0-9_]*\n", result.stderr)
+    if reason is not None:
+        assert result.stderr == reason + "\n"
 
 
 @pytest.mark.parametrize("folder,count,version", [("", 4, "1.0.0"), ("StagedAtlas", 8, "1.2.3")])
@@ -87,22 +89,27 @@ def test_one_byte_change(app, name):
     rejected(audit(app, pins))
 
 
-@pytest.mark.parametrize("flag", ["--usdz-sha256", "--manifest-sha256", "--archive-sha256"])
-def test_wrong_independent_pin(app, flag):
+@pytest.mark.parametrize("flag,reason", [
+    ("--usdz-sha256", "USDZ_MISMATCH"),
+    ("--manifest-sha256", "MANIFEST_MISMATCH"),
+    ("--archive-sha256", "ARCHIVE_MISMATCH"),
+])
+def test_wrong_independent_pin(app, flag, reason):
     pins = package(app)
     pins[flag] = "0" * 64
-    rejected(audit(app, pins))
+    rejected(audit(app, pins), reason=reason)
 
 
-@pytest.mark.parametrize("field,value", [
-    ("doi", "10.1234/private-candidate"),
-    ("archiveSha256", "f" * 64),
-    ("license", "unknown"),
+@pytest.mark.parametrize("field,value,reason", [
+    ("doi", "10.1234/private-candidate", "DOI_MISMATCH"),
+    ("archiveSha256", "f" * 64, "ARCHIVE_MISMATCH"),
+    ("license", "unknown", "DATASET_LICENSE"),
 ])
-def test_dataset_mismatch(app, field, value):
+def test_dataset_mismatch(app, field, value, reason):
     data = metadata()
     data["dataset"][field] = value
-    rejected(audit(app, package(app, manifest=json.dumps(data).encode())))
+    pins = package(app, manifest=json.dumps(data).encode())
+    rejected(audit(app, pins), reason=reason)
 
 
 @pytest.mark.parametrize("field,value", [
@@ -135,7 +142,8 @@ def test_missing_evidence(app, missing):
 def test_unknown_license_on_last_expanded_record(app):
     data = metadata(8)
     data["structures"][-1]["license"] = "unknown"
-    rejected(audit(app, package(app, manifest=json.dumps(data).encode())))
+    pins = package(app, manifest=json.dumps(data).encode())
+    rejected(audit(app, pins), reason="STRUCTURE_LICENSE")
 
 
 @pytest.mark.parametrize("raw", [
@@ -177,7 +185,10 @@ def test_external_symlink_to_matching_evidence(app, relative):
     rejected(audit(app, pins))
 
 
-@pytest.mark.parametrize("suffix", [".USDZ", ".glb", ".nii.gz", ".mgz", ".trk"])
+@pytest.mark.parametrize("suffix", [
+    ".USDZ", ".glb", ".nii.gz", ".mgz", ".trk", ".pial", ".white", ".surf",
+    ".mha", ".mhd", ".nhdr", ".off", ".vtu",
+])
 def test_extra_nested_payload_is_redacted_and_deterministic(app, suffix):
     pins = package(app)
     private = app / "private-identity"
@@ -190,3 +201,10 @@ def test_extra_nested_payload_is_redacted_and_deterministic(app, suffix):
 
 def test_usage_error_does_not_echo_arguments(app):
     rejected(audit(app, package(app), "--unknown=private-value"), code=2)
+
+
+def test_repeated_pin_cannot_override_mismatch(app):
+    pins = package(app)
+    correct = pins["--usdz-sha256"]
+    pins["--usdz-sha256"] = "0" * 64
+    rejected(audit(app, pins, "--usdz-sha256", correct), code=2)
