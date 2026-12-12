@@ -5,7 +5,7 @@ import simd
 
 enum BrainMapScene {
     static let headerTitle = "Brain Map"
-    static let versionLabel = "v0.2.3"
+    static let versionLabel = "v0.2.4"
 
     @MainActor
     static func makeBrainEntity() -> Entity {
@@ -206,6 +206,8 @@ enum BrainMapScene {
 
 struct ContentView: View {
     @State private var camera = BrainCameraState()
+    @State private var stagedAtlasRoot: Entity?
+    @State private var atlasBadge: String = "Loading…"
 
     var body: some View {
         let targetRotation = camera.rotation
@@ -221,12 +223,27 @@ struct ContentView: View {
                 content.add(brain)
                 content.add(BrainMapScene.makeLightingRig())
             } update: { content in
+                if let staged = stagedAtlasRoot {
+                    let existing = content.entities.first(where: { $0.name == "BrainRoot" })
+                    if existing !== staged {
+                        existing?.removeFromParent()
+                        staged.position = SIMD3<Float>(0, 0, -0.42)
+                        content.add(staged)
+                    }
+                }
                 if let brain = content.entities.first(where: { $0.name == "BrainRoot" }) {
                     brain.transform.rotation = targetRotation
                     brain.scale = SIMD3<Float>(repeating: targetScale)
                 }
             }
             .ignoresSafeArea()
+            .task {
+                let result = await AtlasLoader.load()
+                atlasBadge = result.sourceBadge
+                if result.isRealAtlas {
+                    stagedAtlasRoot = result.rootEntity
+                }
+            }
 
             // Dedicated transparent gesture layer above RealityView so touches are never swallowed
             Color.clear
@@ -268,6 +285,9 @@ struct ContentView: View {
                             .padding(.vertical, 3)
                             .background(.ultraThinMaterial, in: Capsule())
                     }
+                    Text(atlasBadge)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
                     Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", targetScale))
                         .font(.caption)
                         .foregroundStyle(.secondary)

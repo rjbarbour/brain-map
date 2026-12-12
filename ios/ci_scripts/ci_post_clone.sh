@@ -60,6 +60,39 @@ case "${reported_version}" in
     ;;
 esac
 
+# Optional build-time staging of pinned CC0 outer-surface atlas (out of Git).
+# Active on Xcode Cloud (CI_XCODE_CLOUD=TRUE) or when STAGE_BRAIN_ATLAS=1.
+# Left disabled on clean PR CI checkouts so ios-ci.yml stays offline and verifies fallback.
+ATLAS_RELEASE_TAG="atlas-surface-v0.1.0"
+ATLAS_USDZ_SHA256=""
+ATLAS_MANIFEST_SHA256=""
+ATLAS_BASE_URL="https://github.com/rjbarbour/brain-map/releases/download/${ATLAS_RELEASE_TAG}"
+
+if [ "${CI_XCODE_CLOUD:-}" = "TRUE" ] || [ "${STAGE_BRAIN_ATLAS:-0}" = "1" ]; then
+  if [ -n "${ATLAS_USDZ_SHA256}" ] && [ -n "${ATLAS_MANIFEST_SHA256}" ]; then
+    staged_dir="${ios_dir}/BrainMap/StagedAtlas"
+    mkdir -p "${staged_dir}"
+    echo "Staging CC0 atlas assets (${ATLAS_RELEASE_TAG}) into ios/BrainMap/StagedAtlas/"
+    curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+      --output "${staged_dir}/BrainSurface.usdz" \
+      "${ATLAS_BASE_URL}/BrainSurface.usdz"
+    curl --fail --silent --show-error --location --retry 3 --retry-delay 2 \
+      --output "${staged_dir}/manifest.json" \
+      "${ATLAS_BASE_URL}/manifest.json"
+
+    got_usdz="$(shasum -a 256 "${staged_dir}/BrainSurface.usdz" | awk '{print $1}')"
+    got_manifest="$(shasum -a 256 "${staged_dir}/manifest.json" | awk '{print $1}')"
+    if [ "${got_usdz}" != "${ATLAS_USDZ_SHA256}" ] || [ "${got_manifest}" != "${ATLAS_MANIFEST_SHA256}" ]; then
+      echo "error: staged CC0 atlas checksum mismatch." >&2
+      rm -f "${staged_dir}/BrainSurface.usdz" "${staged_dir}/manifest.json"
+      exit 1
+    fi
+    echo "Staged CC0 atlas checksums verified."
+  else
+    echo "Skipping CC0 atlas staging: release checksums not yet pinned."
+  fi
+fi
+
 cd "${ios_dir}"
 "${xcodegen_bin}" generate --spec project.yml
 

@@ -28,3 +28,20 @@ ExportOptions.plist
 
 # macOS
 .DS_Store
+
+# Offline atlas pipeline build artifacts & staged iOS assets (never commit binaries)
+build/
+ios/BrainMap/StagedAtlas/*
+!ios/BrainMap/StagedAtlas/.gitkeep
+*.usdz
+*.glb
+*.nii
+*.nii.gz
+*.mgz
+*.obj
+*.stl
+*.ply
+*.vtk
+__pycache__/
+.pytest_cache/
+*.pyc
