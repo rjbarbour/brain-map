@@ -39,7 +39,7 @@ jobs:
           # The only four pins changed for subsequent candidates.
           issue, pr = 95, 166
           head = "c7c46254d9ace7fb17d6cd5bed2c65e026221ad7"
-          base = "5cd4f559e46d9015ed4324742a8b6b146c88b049"
+          base = "8064b82ed1b0c7dc2eba2631dab621720ddd5fd7"
 
           control = ".github/workflows/swift-diff-probe.yml"
           root = "ios/BrainMap/"
