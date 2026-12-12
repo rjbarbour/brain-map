@@ -44,6 +44,7 @@ enum ExteriorLabelPlacement {
             for (index, sample) in record.samples.enumerated() {
                 // A solid picker hit can lie behind a nearer translucent surface.
                 guard sample.enabled, sample.retained, sample.inIsolationScope,
+                      sample.visibleSurfaceID == record.id,
                       sample.pickerID == record.id,
                       sample.point.x.isFinite, sample.point.y.isFinite else { continue }
 
