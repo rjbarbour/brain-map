@@ -11,9 +11,9 @@ Concise, tool-agnostic instructions for agents working in `rjbarbour/brain-map` 
 | **Bundle ID** | `ai.digitalmercenaries.brain-map` (tests: `ai.digitalmercenaries.brain-map.tests`) |
 | **Minimum OS** | **iOS 26.0** |
 | **Target Devices** | Universal iPhone + iPad (`TARGETED_DEVICE_FAMILY: "1,2"`), targeting **iPhone 17 Pro Max** and **iPad Pro 13-inch** initially |
-| **Project Spec** | [`ios/project.yml`](ios/project.yml) via **XcodeGen** (`.xcodeproj` is generated and must never be committed) |
-| **CI & TestFlight** | GitHub Actions on `macos-26` ([`ios-ci.yml`](.github/workflows/ios-ci.yml), [`testflight.yml`](.github/workflows/testflight.yml)) and `ubuntu-latest` ([`asc-testflight-setup.yml`](.github/workflows/asc-testflight-setup.yml)) so builds and TestFlight uploads can be triggered from mobile without a Mac; **Xcode Cloud** is optional for later |
-| **Work Tracker** | [GitHub Issues](https://github.com/rjbarbour/brain-map/issues) & [Milestones](https://github.com/rjbarbour/brain-map/milestones) — sole live work tracker (explicit exception to `Backlog.md` under `PF-01`; do **not** initialize `backlog.md` CLI; optional GitHub Projects board may be linked to these issues) |
+| **Project Spec** | [`ios/project.yml`](ios/project.yml) via **XcodeGen** (`.xcodeproj` is generated and ignored, except the narrow exception permitting only the XcodeGen-generated shared scheme [`ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme`](ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme) to be committed for Xcode Cloud) |
+| **CI & TestFlight** | Tiered GitHub Actions SOP v2.0 ([`ios-ci.yml`](.github/workflows/ios-ci.yml) Tiers 0–2, [`ios-regression.yml`](.github/workflows/ios-regression.yml) Tier 3, [`testflight.yml`](.github/workflows/testflight.yml) manual 4-secret fallback, [`asc-testflight-setup.yml`](.github/workflows/asc-testflight-setup.yml)) and **Xcode Cloud** (automated TestFlight on `main` when enabled) |
+| **Work Tracker** | [GitHub Issues](https://github.com/rjbarbour/brain-map/issues), [Milestones](https://github.com/rjbarbour/brain-map/milestones) & [Brain Map 3D Project Board](https://github.com/users/rjbarbour/projects/1) — sole live work tracker (explicit exception to `Backlog.md` under `PF-01`; do **not** initialize `backlog.md` CLI) |
 | **Governance Profile** | Minimal repository (`PF-01`: `README.md`, `INTENT.md`, `AGENTS.md`). Loading this file does not initiate AXON bootstrap; use AXON only when explicitly requested |
 
 ## Public-Repo & Dataset Hygiene (Strict)
@@ -29,7 +29,7 @@ This repository is **public**. Treat every commit as permanently public:
 
 - **Branch isolation:** Parallel tracks work on isolated branches. Never force-push `main`, and do not modify other active branches unless explicitly tasked.
 - **Strict scope:** Scope changes to the active GitHub Issue or explicit user request. Do not add unrequested third-party SDKs, commit downloaded datasets, or create extra control-plane files.
-- **Single Xcode spec:** Edit [`ios/project.yml`](ios/project.yml) rather than hand-editing or committing `.xcodeproj` bundles.
+- **Single Xcode spec:** Edit [`ios/project.yml`](ios/project.yml) rather than hand-editing `.xcodeproj` bundles. Narrow exception: only the XcodeGen-generated shared scheme [`ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme`](ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme) may be committed (for Xcode Cloud); never hand-edit it, and keep everything else in `BrainMap.xcodeproj` ignored.
 - **Verification:** Keep commits focused to one coherent boundary. After pushing to `main` (or opening a PR touching `ios/**` or `.github/workflows/ios-ci.yml`), verify [`.github/workflows/ios-ci.yml`](.github/workflows/ios-ci.yml) passes.
 
 ## Source of Truth & External Pointers
@@ -50,7 +50,7 @@ This repository is **public**. Treat every commit as permanently public:
 
 | Standard / SOP | When to Consult |
 | --- | --- |
-| [SOP: iOS Build and TestFlight Deployment v1.0](https://app.notion.com/p/3b4a4c502b1781e18977d4e2d9b75c74) | Archiving, uploading, verifying TestFlight processing, or troubleshooting Xcode / Apple signing |
+| [SOP: iOS Build and TestFlight Deployment v2.0](https://app.notion.com/p/434a4c502b17811794cdc128923e3052) | Archiving, uploading, verifying TestFlight processing, or troubleshooting Xcode / Apple signing |
 | [Xcode App Store Connect API Key Runtime Handling v1.0](https://app.notion.com/p/3b4a4c502b1781d5addefb4f28e5fa8e) | Handling `.p8` App Store Connect API keys in CI or local macOS CLI workflows |
 | [Secret Management in Agentic AI Development v3.1](https://app.notion.com/p/320a4c502b1781d9ab34c4abf6d44152) | Adding, rotating, or auditing GitHub Secrets, tokens, or build-time private dataset credentials |
 | [SOP: Tracked Work and Git Change Integration v1.4](https://app.notion.com/p/3b5a4c502b17815ea525d3c91dc65cf0) | Non-trivial PRs, worktree/branch isolation, concurrent tracks, or Git integration edge cases |

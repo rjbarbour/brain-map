@@ -1,33 +1,139 @@
 # Dispatch-only TestFlight upload for the BrainMap iOS app.
 #
-# Run manually from the Actions tab. Operator steps: docs/TESTFLIGHT_SETUP.md.
-#
-# Setup matches .github/workflows/ios-ci.yml: macos-26, Xcode 26.6 at
-# /Applications/Xcode_26.6.app, pinned XcodeGen via ios/ci_scripts/ci_post_clone.sh.
+# Instrumented with per-phase UTC timestamps, DerivedData ModuleCache caching,
+# split local IPA export + xcrun altool upload, and a zero-macOS-minute Linux job
+# that polls App Store Connect until processingState == VALID.
 name: TestFlight
 
 on:
   workflow_dispatch:
+    inputs:
+      test_mode:
+        description: "Test strategy: none (fast-track), parallel (deploy & test concurrently), gate (require tests before upload)"
+        type: choice
+        required: false
+        default: "none"
+        options:
+          - none
+          - parallel
+          - gate
+      code_complete_utc:
+        description: "Optional UTC timestamp (YYYY-MM-DDTHH:MM:SSZ) when code change completed"
+        required: false
+        default: ""
 
-# contents: read is enough. actions/upload-artifact v4 authenticates with the
-# runner's ACTIONS_RUNTIME_TOKEN, not GITHUB_TOKEN.
 permissions:
   contents: read
 
-# One upload at a time. A second dispatch waits; cancelling mid-upload is worse.
 concurrency:
   group: testflight
   cancel-in-progress: false
 
 jobs:
-  upload:
+  simulator-tests-gate:
+    name: Simulator Tests (Sequential Gate)
+    if: ${{ inputs.test_mode == 'gate' }}
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Select Xcode 26.6 and generate project
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          (cd ios && bash ci_scripts/ci_post_clone.sh)
+      - name: Run unit tests on iPhone Simulator
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          def ver(k):
+              m = re.search(r"iOS-(\d+)-(\d+)", k)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+          for rt in sorted((k for k in data if "iOS" in k and data[k]), key=ver, reverse=True):
+              for d in data[rt]:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      print(d["udid"]); sys.exit(0)
+          sys.exit(1)
+          ')
+          xcodebuild test \
+            -project ios/BrainMap.xcodeproj \
+            -scheme BrainMap \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
 
-      - name: Require App Store Connect secrets
+  simulator-tests-parallel:
+    name: Simulator Tests (Parallel Velocity Mode)
+    if: ${{ inputs.test_mode == 'parallel' }}
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Select Xcode 26.6 and generate project
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          (cd ios && bash ci_scripts/ci_post_clone.sh)
+      - name: Run unit tests on iPhone Simulator
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          def ver(k):
+              m = re.search(r"iOS-(\d+)-(\d+)", k)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+          for rt in sorted((k for k in data if "iOS" in k and data[k]), key=ver, reverse=True):
+              for d in data[rt]:
+                  if d.get("isAvailable") and d["name"].startswith("iPhone"):
+                      print(d["udid"]); sys.exit(0)
+          sys.exit(1)
+          ')
+          xcodebuild test \
+            -project ios/BrainMap.xcodeproj \
+            -scheme BrainMap \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+  upload:
+    needs: [simulator-tests-gate]
+    if: ${{ always() && (needs.simulator-tests-gate.result == 'success' || needs.simulator-tests-gate.result == 'skipped') }}
+    runs-on: macos-26
+    timeout-minutes: 60
+    outputs:
+      upload_started_utc: ${{ steps.timing_start.outputs.ts }}
+      upload_finished_utc: ${{ steps.timing_summary.outputs.ts }}
+      build_number: ${{ github.run_number }}
+    steps:
+      - name: Record run start timestamp
+        id: timing_start
+        run: |
+          ts="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          epoch="$(date -u +%s)"
+          echo "ts=$ts" >> "$GITHUB_OUTPUT"
+          echo "TF_START_EPOCH=$epoch" >> "$GITHUB_ENV"
+          echo "TF_START_UTC=$ts" >> "$GITHUB_ENV"
+          echo "TIMING_FILE=${RUNNER_TEMP}/timings.tsv" >> "$GITHUB_ENV"
+          printf 'phase\tstart_utc\tend_utc\tseconds\n' > "${RUNNER_TEMP}/timings.tsv"
+          echo "[TIMING] run_start=$ts"
+
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Restore Xcode ModuleCache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/DerivedData/ModuleCache.noindex
+          key: xcode-26.6-modulecache-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            xcode-26.6-modulecache-
+
+      - name: Validate secrets, select Xcode 26.6, generate project, and write API key
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -35,87 +141,38 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           set -euo pipefail
-          missing=0
-          if [ -z "${ASC_KEY_ID}" ]; then
-            echo "Missing required secret: ASC_KEY_ID"
-            missing=1
-          fi
-          if [ -z "${ASC_ISSUER_ID}" ]; then
-            echo "Missing required secret: ASC_ISSUER_ID"
-            missing=1
-          fi
-          if [ -z "${APPLE_TEAM_ID}" ]; then
-            echo "Missing required secret: APPLE_TEAM_ID"
-            missing=1
-          fi
-          if [ -z "${ASC_KEY_P8}" ]; then
-            echo "Missing required secret: ASC_KEY_P8"
-            missing=1
-          fi
-          if [ "$missing" -ne 0 ]; then
-            echo "Add the four repository secrets, then run this workflow again. See docs/TESTFLIGHT_SETUP.md."
-            exit 1
-          fi
-          case "$ASC_KEY_ID" in
-            *[!A-Za-z0-9]*)
-              echo "ASC_KEY_ID must contain only letters and digits."
+          s_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; s_ep="$(date -u +%s)"
+          for var in ASC_KEY_ID ASC_ISSUER_ID APPLE_TEAM_ID ASC_KEY_P8; do
+            if [ -z "${!var}" ]; then
+              echo "Missing required secret: $var"
               exit 1
-              ;;
-          esac
-          case "$ASC_ISSUER_ID" in
-            *[!A-Za-z0-9-]*)
-              echo "ASC_ISSUER_ID must contain only letters, digits and hyphens."
-              exit 1
-              ;;
-          esac
-          case "$APPLE_TEAM_ID" in
-            *[!A-Za-z0-9]*)
-              echo "APPLE_TEAM_ID must contain only letters and digits."
-              exit 1
-              ;;
-          esac
+            fi
+          done
+          case "$ASC_KEY_ID" in *[!A-Za-z0-9]*) echo "Invalid ASC_KEY_ID"; exit 1 ;; esac
+          case "$ASC_ISSUER_ID" in *[!A-Za-z0-9-]*) echo "Invalid ASC_ISSUER_ID"; exit 1 ;; esac
+          case "$APPLE_TEAM_ID" in *[!A-Za-z0-9]*) echo "Invalid APPLE_TEAM_ID"; exit 1 ;; esac
           if ! printf '%s' "$ASC_KEY_P8" | grep -q "PRIVATE KEY"; then
-            echo "ASC_KEY_P8 does not look like a .p8 private key. Paste the raw file contents, including the BEGIN and END lines."
+            echo "ASC_KEY_P8 does not look like a raw PEM .p8 private key."
             exit 1
           fi
-
-      - name: Require the iOS project
-        run: |
-          set -euo pipefail
-          if [ ! -f ios/project.yml ]; then
-            echo "ios/project.yml is not on this branch."
-            exit 1
-          fi
-
-      - name: Select Xcode 26.6
-        run: |
-          set -euo pipefail
           sudo xcode-select -s /Applications/Xcode_26.6.app
-          xcodebuild -version | tee "${RUNNER_TEMP}/xcode-version.txt"
+          xcodebuild -version > "${RUNNER_TEMP}/xcode-version.txt"
           grep -q "Xcode 26.6" "${RUNNER_TEMP}/xcode-version.txt"
-
-      - name: Install pinned XcodeGen and generate the project
-        working-directory: ios
-        run: bash ci_scripts/ci_post_clone.sh
-
-      - name: Write the App Store Connect API key
-        env:
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-        run: |
-          set -euo pipefail
-          key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
+          (cd ios && bash ci_scripts/ci_post_clone.sh)
           umask 077
+          key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
           printf '%s' "$ASC_KEY_P8" > "$key_path"
-          # PEM parsers reject a final line with no newline. Add one only when it is missing.
           if [ -n "$(tail -c 1 "$key_path")" ]; then
             printf '\n' >> "$key_path"
           fi
           chmod 600 "$key_path"
-          if [ ! -s "$key_path" ]; then
-            echo "The App Store Connect API key file is empty."
-            exit 1
-          fi
+          [ -s "$key_path" ]
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          cp "$key_path" "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
+          e_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; e_ep="$(date -u +%s)"
+          printf 'setup_and_xcodegen\t%s\t%s\t%d\n' "$s_utc" "$e_utc" "$((e_ep - s_ep))" >> "$TIMING_FILE"
+          echo "[TIMING] setup_and_xcodegen=$((e_ep - s_ep))s"
 
       - name: Archive Release
         working-directory: ios
@@ -125,16 +182,14 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          s_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; s_ep="$(date -u +%s)"
           key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
-          if [ ! -f "$key_path" ]; then
-            echo "The App Store Connect API key file is missing."
-            exit 1
-          fi
           xcodebuild archive \
             -project BrainMap.xcodeproj \
             -scheme BrainMap \
             -configuration Release \
             -destination "generic/platform=iOS" \
+            -derivedDataPath "${RUNNER_TEMP}/DerivedData" \
             -archivePath "${RUNNER_TEMP}/BrainMap.xcarchive" \
             -allowProvisioningUpdates \
             -authenticationKeyPath "$key_path" \
@@ -143,14 +198,18 @@ jobs:
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
             CODE_SIGN_STYLE=Automatic \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER"
+          e_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; e_ep="$(date -u +%s)"
+          printf 'archive_release\t%s\t%s\t%d\n' "$s_utc" "$e_utc" "$((e_ep - s_ep))" >> "$TIMING_FILE"
+          echo "[TIMING] archive_release=$((e_ep - s_ep))s"
 
-      - name: Export and upload to App Store Connect
+      - name: Export signed IPA
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          s_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; s_ep="$(date -u +%s)"
           key_path="${RUNNER_TEMP}/AuthKey_${ASC_KEY_ID}.p8"
           plist_path="${RUNNER_TEMP}/ExportOptions.plist"
           cat > "$plist_path" <<EOF
@@ -161,7 +220,7 @@ jobs:
             <key>method</key>
             <string>app-store-connect</string>
             <key>destination</key>
-            <string>upload</string>
+            <string>export</string>
             <key>signingStyle</key>
             <string>automatic</string>
             <key>teamID</key>
@@ -184,6 +243,31 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
             2>&1 | tee "${RUNNER_TEMP}/export.log"
+          e_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; e_ep="$(date -u +%s)"
+          printf 'export_ipa\t%s\t%s\t%d\n' "$s_utc" "$e_utc" "$((e_ep - s_ep))" >> "$TIMING_FILE"
+          echo "[TIMING] export_ipa=$((e_ep - s_ep))s"
+
+      - name: Upload IPA to App Store Connect (altool)
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          s_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; s_ep="$(date -u +%s)"
+          ipa_path="$(find "${RUNNER_TEMP}/export" -maxdepth 1 -name '*.ipa' | head -n 1)"
+          if [ -z "$ipa_path" ] || [ ! -f "$ipa_path" ]; then
+            echo "No exported .ipa found in ${RUNNER_TEMP}/export"
+            exit 1
+          fi
+          xcrun altool --upload-app \
+            --type ios \
+            --file "$ipa_path" \
+            --apiKey "$ASC_KEY_ID" \
+            --apiIssuer "$ASC_ISSUER_ID" \
+            2>&1 | tee -a "${RUNNER_TEMP}/export.log"
+          e_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; e_ep="$(date -u +%s)"
+          printf 'upload_altool\t%s\t%s\t%d\n' "$s_utc" "$e_utc" "$((e_ep - s_ep))" >> "$TIMING_FILE"
+          echo "[TIMING] upload_altool=$((e_ep - s_ep))s"
 
       - name: Collect dSYMs and the export log
         if: always()
@@ -197,13 +281,9 @@ jobs:
           mkdir -p "$dest"
           if [ -d "${RUNNER_TEMP}/BrainMap.xcarchive/dSYMs" ]; then
             cp -R "${RUNNER_TEMP}/BrainMap.xcarchive/dSYMs" "$dest/dSYMs"
-          else
-            echo "No dSYMs to collect."
           fi
           if [ -f "${RUNNER_TEMP}/export.log" ]; then
             cp "${RUNNER_TEMP}/export.log" "$dest/export.log"
-            # xcodebuild quotes the key path and team id. Strip them before the log is published.
-            # Issuer first: it is the longest identifier, so a shorter id cannot split it.
             if [ -n "${ASC_ISSUER_ID}" ]; then
               sed -i '' "s|${ASC_ISSUER_ID}|[REDACTED]|g" "$dest/export.log"
             fi
@@ -218,8 +298,6 @@ jobs:
               rm -f "$dest/export.log"
               exit 1
             fi
-          else
-            echo "No export log to collect."
           fi
 
       - name: Upload dSYMs and export log
@@ -235,12 +313,129 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          key_files=("${RUNNER_TEMP}"/AuthKey_*.p8)
-          if [ "${#key_files[@]}" -eq 0 ]; then
-            echo "No App Store Connect API key file to delete."
-          else
-            rm -f "${key_files[@]}"
-            echo "Deleted the App Store Connect API key file."
-          fi
-          rm -f "${RUNNER_TEMP}/ExportOptions.plist"
+          rm -f "${RUNNER_TEMP}"/AuthKey_*.p8 \
+                "$HOME/.appstoreconnect/private_keys"/AuthKey_*.p8 \
+                "${RUNNER_TEMP}/ExportOptions.plist"
+
+      - name: Write timing summary
+        id: timing_summary
+        if: always()
+        run: |
+          end_utc="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          end_ep="$(date -u +%s)"
+          total="$((end_ep - TF_START_EPOCH))"
+          echo "ts=$end_utc" >> "$GITHUB_OUTPUT"
+          echo "[TIMING] macos_upload_total=${total}s (start=${TF_START_UTC} end=${end_utc})"
+          {
+            echo "### TestFlight Upload Timings (Build ${{ github.run_number }})"
+            echo ""
+            echo "| Phase | Start (UTC) | End (UTC) | Duration |"
+            echo "| --- | --- | --- | --- |"
+            tail -n +2 "$TIMING_FILE" | while IFS=$'\t' read -r phase s e sec; do
+              echo "| \`$phase\` | $s | $e | ${sec}s |"
+            done
+            echo "| **Total macOS job** | ${TF_START_UTC} | ${end_utc} | **${total}s** |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  wait-for-testflight:
+    name: Wait for App Store Connect Processing (Linux)
+    needs: upload
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Install PyJWT and requests
+        run: python3 -m pip install --quiet "PyJWT[crypto]" requests
+
+      - name: Poll App Store Connect until build is VALID
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUNDLE_ID: ai.digitalmercenaries.brain-map
+          BUILD_NUMBER: ${{ needs.upload.outputs.build_number }}
+          UPLOAD_STARTED_UTC: ${{ needs.upload.outputs.upload_started_utc }}
+          UPLOAD_FINISHED_UTC: ${{ needs.upload.outputs.upload_finished_utc }}
+          CODE_COMPLETE_UTC: ${{ github.event.inputs.code_complete_utc }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import os
+          import sys
+          import time
+          import jwt
+          import requests
+
+          BASE = "https://api.appstoreconnect.apple.com/v1"
+          key_id = os.environ["ASC_KEY_ID"].strip()
+          issuer_id = os.environ["ASC_ISSUER_ID"].strip()
+          private_key = os.environ["ASC_KEY_P8"]
+          bundle_id = os.environ["BUNDLE_ID"]
+          build_num = str(os.environ["BUILD_NUMBER"])
+
+          def headers():
+              now = int(time.time())
+              tok = jwt.encode(
+                  {"iss": issuer_id, "iat": now, "exp": now + 600, "aud": "appstoreconnect-v1"},
+                  private_key,
+                  algorithm="ES256",
+                  headers={"kid": key_id, "typ": "JWT"},
+              )
+              return {"Authorization": f"Bearer {tok}"}
+
+          def now_utc():
+              return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+          def parse_utc(s):
+              return datetime.datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+
+          poll_start = time.time()
+          app = requests.get(f"{BASE}/apps", headers=headers(), params={"filter[bundleId]": bundle_id}, timeout=30).json()["data"][0]
+          app_id = app["id"]
+
+          deadline = poll_start + 15 * 60
+          state = "NOT_FOUND"
+          while time.time() < deadline:
+              resp = requests.get(
+                  f"{BASE}/builds",
+                  headers=headers(),
+                  params={"filter[app]": app_id, "filter[version]": build_num, "limit": 1},
+                  timeout=30,
+              ).json()
+              data = resp.get("data", [])
+              if data:
+                  attrs = data[0].get("attributes", {})
+                  state = attrs.get("processingState", "UNKNOWN")
+                  print(f"[TIMING] {now_utc()} build={build_num} processingState={state} encryption={attrs.get('usesNonExemptEncryption')}")
+                  if state == "VALID":
+                      break
+                  if state in ("FAILED", "INVALID"):
+                      print(f"::error::Build {build_num} entered terminal state {state}")
+                      sys.exit(1)
+              else:
+                  print(f"[TIMING] {now_utc()} build={build_num} not yet visible in ASC")
+              time.sleep(10)
+          else:
+              print(f"::error::Timed out waiting for build {build_num} (last state: {state})")
+              sys.exit(1)
+
+          ready_utc = now_utc()
+          poll_sec = int(time.time() - poll_start)
+          ready_dt = parse_utc(ready_utc)
+          wf_sec = int((ready_dt - parse_utc(os.environ["UPLOAD_STARTED_UTC"])).total_seconds())
+          code_utc = os.environ.get("CODE_COMPLETE_UTC", "").strip()
+          code_sec = int((ready_dt - parse_utc(code_utc)).total_seconds()) if code_utc else None
+          print(
+              f"[TIMING] asc_processing_wait={poll_sec}s ready_utc={ready_utc} "
+              f"workflow_to_testflight_valid={wf_sec}s code_to_testflight_valid={code_sec}s"
+          )
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as f:
+              f.write(
+                  f"\n### App Store Connect Processing (Build {build_num})\n\n"
+                  f"- **Upload finished (UTC):** {os.environ['UPLOAD_FINISHED_UTC']}\n"
+                  f"- **ASC `VALID` (UTC):** {ready_utc}\n"
+                  f"- **Apple processing wait:** {poll_sec}s\n"
+                  f"- **Workflow start → TestFlight `VALID`:** **{wf_sec}s**\n"
+              )
+              if code_sec is not None:
+                  f.write(f"- **Code complete → TestFlight `VALID`:** **{code_sec}s**\n")
+          PY

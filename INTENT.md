@@ -33,7 +33,7 @@ Live feature milestones, release roadmap, and tracked work items live in [GitHub
 - Keep the App Store build strictly **CC0 1.0 Public Domain** (NextBrain `3dAtlas` + CC0 MNI152 MRI slices) rather than introducing ShareAlike (`CC BY-SA`) dependencies or cross-space mesh warps.
 - Prefer reproducible headless triangle-mesh generation (Gaussian-smoothed Surface Nets / Marching Cubes + Taubin smoothing → `.usdz`) over manual 3D editing or voxel-only rendering so upstream atlas updates can be rebuilt cleanly.
 - If CN surface exit markers beyond NextBrain's built-in optic/III/IV/VII stubs are needed later, prefer lightweight MNI152 coordinate pins over external bespoke-space nerve meshes.
-- Maintain [`ios/project.yml`](ios/project.yml) via XcodeGen rather than committing `.xcodeproj` bundles.
+- Maintain [`ios/project.yml`](ios/project.yml) via XcodeGen rather than committing `.xcodeproj` bundles (narrow exception: only the XcodeGen-generated `BrainMap.xcscheme` is committed for Xcode Cloud).
 
 ### 5.2 Hard constraints
 
@@ -41,7 +41,7 @@ Live feature milestones, release roadmap, and tracked work items live in [GitHub
 - **Redistribution compliance:** Datasets restricted to non-commercial or internal research use (e.g., Brainstem Navigator, Duke CIVM, SUIT, Julich-Brain) must never be bundled in an App Store build or committed to this public repository.
 - **Attribution & template clearance:** Retain clear scientific citations; for App Store MRI slice textures, use a CC0 MNI152-aligned MRI volume rather than redistributing legacy copyrighted MNI/BIC template binaries without permission.
 - **Offline-first execution:** Core 3D inspection, search, layer toggling, and 3-axis slicing must work without network access.
-- **Public-repo hygiene:** Never commit binary 3D/neuroimaging datasets, `.xcodeproj` bundles, or Apple signing secrets (`.p8`, `.p12`, `.mobileprovision`, `ExportOptions.plist`).
+- **Public-repo hygiene:** Never commit binary 3D/neuroimaging datasets, `.xcodeproj` project internals, or Apple signing secrets (`.p8`, `.p12`, `.mobileprovision`, `ExportOptions.plist`).
 
 ## 6. Decision autonomy
 
