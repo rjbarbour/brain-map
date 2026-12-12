@@ -23,7 +23,7 @@ enum GroupedAnatomyMatcher {
         let name = remainder.joined(separator: " ")
 
         func matchesName(_ term: String) -> Bool {
-            term.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ") == name
+            term.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ").contains(name)
         }
 
         var seen = Set<String>()
