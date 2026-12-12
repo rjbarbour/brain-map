@@ -7,7 +7,7 @@ import simd
 final class BrainMapTests: XCTestCase {
     func testVersionLabelMatchesRelease() {
         XCTAssertEqual(BrainMapScene.headerTitle, "Brain Map")
-        XCTAssertEqual(BrainMapScene.versionLabel, "v0.4.1")
+        XCTAssertEqual(BrainMapScene.versionLabel, "v0.4.2")
     }
 
     @MainActor
