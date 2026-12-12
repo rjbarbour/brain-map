@@ -87,6 +87,7 @@ final class AnatomyCardAdapterTests: XCTestCase {
     }
 
     func testUnknownSelectionAndPreviewNeverReturnContent() {
+        XCTAssertNotNil(Adapter.selected(recordID: "RightROI589", isPreview: false))
         XCTAssertNil(Adapter.selected(recordID: "UncoveredRecord", isPreview: false))
         XCTAssertNil(Adapter.selected(recordID: "LeftROI589", isPreview: true))
         XCTAssertEqual(Adapter.grouped(query: "SCN", isPreview: true), [])
