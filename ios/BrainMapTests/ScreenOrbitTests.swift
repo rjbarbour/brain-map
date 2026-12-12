@@ -1,3 +1,4 @@
+import Foundation
 import XCTest
 import simd
 @testable import BrainMap
@@ -93,6 +94,146 @@ final class ScreenOrbitTests: XCTestCase {
                 assertPose(retraced, matches: start, "\(context) retraced and released")
             }
         }
+    }
+
+    func testBlockedTravelIsDiscardedBeforeReversingWithinOrAcrossTouches() {
+        forEachLimitStart { start, sign, view in
+            var live = start
+            checkSample(&live, at: Point(0, sign * 20), from: start, turn: pitchTurn(0),
+                        pitch: sign * 1.35, view)
+            var lifted = checkSample(&live, at: Point(0, sign * 40), from: start, turn: pitchTurn(0),
+                                     pitch: sign * 1.35, view)
+            let inward = pitchTurn(-sign * 0.012)
+            checkSample(&live, at: Point(0, sign * 39), from: start, turn: inward,
+                        pitch: sign * 1.338, "\(view) same touch")
+            checkSample(&lifted, at: Point(0, -sign), from: start, turn: inward,
+                        pitch: sign * 1.338, "\(view) new touch")
+            assertPose(lifted, matches: live, "\(view) one point inward")
+        }
+    }
+
+    func testCrossingALimitUsesOnlyTheRemainingTravel() {
+        forEachLimitStart(magnitude: 1.30) { start, sign, view in
+            var live = start
+            checkSample(&live, at: Point(0, sign * 20), from: start, turn: pitchTurn(sign * 0.05),
+                        pitch: sign * 1.35, view)
+            checkSample(&live, at: Point(0, sign * 19), from: start, turn: pitchTurn(sign * 0.038),
+                        pitch: sign * 1.338, "\(view) one point inward")
+        }
+    }
+
+    func testBlockedVerticalPartOfDiagonalLeavesFullHorizontalTurn() {
+        forEachLimitStart { start, sign, view in
+            for direction in [Float(-1), Float(1)] {
+                let x = direction * 20
+                let turn = yawTurn(direction * 0.24)
+                var horizontal = start
+                var diagonal = start
+                let straightEnd = checkSample(&horizontal, at: Point(x, 0), from: start, turn: turn,
+                                              pitch: sign * 1.35, view)
+                let diagonalEnd = checkSample(&diagonal, at: Point(x, sign * 20), from: start, turn: turn,
+                                              pitch: sign * 1.35, view)
+                assertPose(diagonal, matches: horizontal, "\(view) horizontal \(x) live")
+                assertPose(diagonalEnd, matches: straightEnd, "\(view) horizontal \(x) released")
+            }
+        }
+    }
+
+    func testPresetsRestoreTheirOriginalPosesAndClearPendingMotion() {
+        let presets: [(CameraPreset, Float, Float)] = [
+            (.front, 0, 0), (.left, -Float.pi / 2, 0), (.top, 0, 1.35), (.reset, 0.45, -0.18)
+        ]
+        let basis = [Vector(1, 0, 0), Vector(0, 1, 0), near]
+        for (preset, yaw, pitch) in presets {
+            let expected = yawTurn(yaw) * pitchTurn(pitch)
+            var changed = BrainCameraState(preset: .left)
+            drag(&changed, to: Point(0, 20))
+            changed.commitDrag()
+            drag(&changed, to: Point(15, -10))
+            changed.updateMagnification(1.5)
+            changed.apply(preset)
+
+            for start in [BrainCameraState(preset: preset), changed] {
+                let view = preset.rawValue
+                for axis in basis {
+                    assertVector(start.rotation.act(axis), expected * axis, "\(view) axis \(axis)")
+                }
+                XCTAssertEqual(start.effectivePitch, pitch, accuracy: 1e-5, view)
+                XCTAssertEqual(start.effectiveScale, 1, accuracy: 1e-5, view)
+                var live = start
+                checkSample(&live, at: Point(20, 0), from: start, turn: yawTurn(0.24), pitch: pitch, view)
+            }
+        }
+    }
+
+    private func forEachLimitStart(
+        magnitude: Float = 1.35, _ check: (BrainCameraState, Float, String) -> Void
+    ) {
+        let sideTurns: [Float] = [0, -Float.pi / 2, Float.pi / 2]
+        for sign in [Float(-1), Float(1)] {
+            for side in sideTurns {
+                for zoom in [Float(1), Float(1.5)] {
+                    var start = BrainCameraState(preset: .top)
+                    if sign * magnitude != 1.35 { start.pitch = sign * magnitude }
+                    start.updateMagnification(zoom)
+                    start.commitMagnification()
+                    let view = "pitch \(sign * magnitude), side turn \(side), zoom \(zoom)"
+                    if side != 0 {
+                        var live = start
+                        start = checkSample(&live, at: Point(side / 0.012, 0), from: start,
+                                            turn: yawTurn(side), pitch: sign * magnitude, view)
+                    }
+                    XCTAssertEqual(start.effectivePitch, sign * magnitude, accuracy: 1e-5, view)
+                    XCTAssertEqual(start.effectiveScale, zoom, accuracy: 1e-5, view)
+                    check(start, sign, view)
+                }
+            }
+        }
+    }
+
+    // Keep the touch live. Probe duplicate input and an immediate lift independently.
+    @discardableResult
+    private func checkSample(
+        _ live: inout BrainCameraState, at point: Point, from start: BrainCameraState,
+        turn: simd_float3x3, pitch: Float, _ view: String
+    ) -> BrainCameraState {
+        let landmark = start.rotation.inverse.act(near)
+        func check(_ camera: BrainCameraState, _ phase: String) {
+            let context = "\(view), cumulative \(point), \(phase)"
+            XCTAssertEqual(camera.effectivePitch, pitch, accuracy: 1e-5, context)
+            assertLandmark(camera, landmark, turn.columns.2, start.effectiveScale, context)
+            for axis in [Vector(1, 0, 0), Vector(0, 1, 0), near] {
+                let expected = turn * start.rotation.act(axis)
+                assertVector(camera.rotation.act(axis), expected, "\(context) axis \(axis)")
+            }
+        }
+        drag(&live, to: point)
+        check(live, "live")
+        var duplicate = live
+        drag(&duplicate, to: point)
+        check(duplicate, "duplicate")
+        var lifted = live
+        lifted.commitDrag()
+        check(lifted, "released")
+        var newTouch = lifted
+        drag(&newTouch, to: .zero)
+        check(newTouch, "zero on new touch")
+        return lifted
+    }
+
+    // Independent view-space basis vectors for a single accepted turn.
+    private func pitchTurn(_ angle: Float) -> simd_float3x3 {
+        let sine = sin(angle), cosine = cos(angle)
+        return simd_float3x3(columns: (
+            Vector(1, 0, 0), Vector(0, cosine, sine), Vector(0, -sine, cosine)
+        ))
+    }
+
+    private func yawTurn(_ angle: Float) -> simd_float3x3 {
+        let sine = sin(angle), cosine = cos(angle)
+        return simd_float3x3(columns: (
+            Vector(cosine, 0, -sine), Vector(0, 1, 0), Vector(sine, 0, cosine)
+        ))
     }
 
     private func forEachStart(_ check: (BrainCameraState, String) -> Void) {
