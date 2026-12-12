@@ -37,9 +37,9 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # The only four pins changed for subsequent candidates.
-          issue, pr = 0, 0
-          head = ""
-          base = "b1ddc7336d208abf612bc32c835c7c1ecc2b404b"
+          issue, pr = 112, 169
+          head = "7c3ecd2876bff811b6bfe7a28ae2d429b726cb2c"
+          base = "5cd4f559e46d9015ed4324742a8b6b146c88b049"
 
           control = ".github/workflows/anatomy-adapter-diff-probe.yml"
           root = "ios/BrainMap/"
