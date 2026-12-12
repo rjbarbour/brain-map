@@ -14,24 +14,36 @@ on:
         type: boolean
         default: true
       publish:
-        description: "Publish validated files to a fresh tag (off for QA)"
+        description: "Publish a reviewed QA artifact to a fresh tag (off for QA)"
         type: boolean
         default: false
       release_tag:
         description: "Required for publication, e.g. atlas-inner-v0.1.0"
         type: string
         default: ""
+      qa_run_id:
+        description: "Publication only. Successful QA run ID on this exact commit"
+        type: string
+        default: ""
+      qa_report_sha256:
+        description: "Publication only. SHA-256 of the reviewed qa_report.json"
+        type: string
+        default: ""
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  KIND: ${{ inputs.include_inner && 'inner' || 'surface' }}
 
 concurrency:
   group: build-atlas-release
   cancel-in-progress: false
 
 jobs:
-  build-and-publish:
-    name: Build & Publish NextBrain CC0 Atlas
+  qa:
+    if: ${{ !inputs.publish }}
+    name: Build and validate NextBrain CC0 atlas
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
@@ -40,23 +52,6 @@ jobs:
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-
-      - name: Check requested release tag
-        if: inputs.publish
-        env:
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          KIND: ${{ inputs.include_inner && 'inner' || 'surface' }}
-        run: |
-          set -euo pipefail
-          if [[ ! "$RELEASE_TAG" =~ ^atlas-${KIND}-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Expected a fresh atlas-${KIND}-vX.Y.Z tag."
-            exit 1
-          fi
-          existing="$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")"
-          if [[ -n "$existing" ]]; then
-            echo "::error::Atlas tag already exists."
-            exit 1
-          fi
 
       - name: Check the atlas workflow
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.7 .github/workflows/build-atlas-release.yml
@@ -106,28 +101,84 @@ jobs:
             nonManifoldEdges: ([.parts[].nonManifoldEdges] | add),
             outward: all(.parts[]; .outwardWinding)}' build/dist/qa_report.json
           jq '[.structures[] | .tier] | group_by(.) | map({tier: .[0], count: length})' build/dist/manifest.json
+          echo "QA run $GITHUB_RUN_ID, producer $GITHUB_SHA, kind $KIND"
+          sha256sum build/dist/qa_report.json
 
-      - name: Publish pinned CC0 GitHub Release assets
-        if: inputs.publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
-          INCLUDE_INNER: ${{ inputs.include_inner }}
+      - name: Retain the validated atlas for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: atlas-${{ env.KIND }}-${{ github.run_attempt }}
+          if-no-files-found: error
+          path: |
+            build/dist/BrainSurface.usdz
+            build/dist/manifest.json
+            build/dist/qa_report.json
+
+  publish:
+    if: inputs.publish
+    name: Publish reviewed NextBrain CC0 atlas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      QA_RUN_ID: ${{ inputs.qa_run_id }}
+      QA_REPORT_SHA: ${{ inputs.qa_report_sha256 }}
+    steps:
+      - name: Verify the producer and download its reviewed artifact
         run: |
           set -euo pipefail
-          USDZ_SHA="$(sha256sum build/dist/BrainSurface.usdz | awk '{print $1}')"
-          MANIFEST_SHA="$(sha256sum build/dist/manifest.json | awk '{print $1}')"
-          NOTES="$(cat <<EOF
-          CC0 1.0 Public Domain brain atlas (interior structures included: ${INCLUDE_INNER}) built from UCL NextBrain \`3dAtlas.zip\` (\`doi:10.5522/04/24243835\`, CC0 1.0).
+          if [[ ! "$RELEASE_TAG" =~ ^atlas-${KIND}-v[0-9]+\.[0-9]+\.[0-9]+$ ||
+                ! "$QA_RUN_ID" =~ ^[1-9][0-9]*$ || ! "$QA_REPORT_SHA" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::Expected a fresh atlas-${KIND}-vX.Y.Z tag, QA run ID and reviewed report SHA-256."
+            exit 1
+          fi
+          attempt="$(gh api "repos/$GH_REPO/actions/runs/$QA_RUN_ID" |
+            jq -er --arg repo "$GH_REPO" --arg sha "$GITHUB_SHA" '
+              select(.repository.full_name == $repo and .head_repository.full_name == $repo
+                and .path == ".github/workflows/build-atlas-release.yml"
+                and .event == "workflow_dispatch" and .head_sha == $sha
+                and .status == "completed" and .conclusion == "success")
+              | .run_attempt | select(type == "number" and . > 0)')"
+          gh run download "$QA_RUN_ID" --name "atlas-$KIND-$attempt" --dir dist
+          cd dist
+          echo "$QA_REPORT_SHA  qa_report.json" | sha256sum --check -
+          jq -e --arg kind "$KIND" --arg model "$(sha256sum BrainSurface.usdz | cut -d' ' -f1)" \
+            --arg manifest "$(sha256sum manifest.json | cut -d' ' -f1)" '
+              .usdzSha256 == $model and .manifestSha256 == $manifest and
+              (if $kind == "inner" then .sourceCoverage.brainstemSourceCount == 79
+               else (has("sourceCoverage") | not) end)' qa_report.json
+          jq -e --arg kind "$KIND" '
+            .dataset.license == "CC0-1.0" and
+            (if $kind == "inner" then (.structures | length) > 4
+             else (.structures | length) == 4 end)' manifest.json
 
-          - \`BrainSurface.usdz\` SHA-256: \`${USDZ_SHA}\`
-          - \`manifest.json\` SHA-256: \`${MANIFEST_SHA}\`
-          EOF
-          )"
-          # Never replace a model that existing builds pin by tag and checksum.
-          gh release create "${RELEASE_TAG}" \
-            build/dist/BrainSurface.usdz \
-            build/dist/manifest.json \
-            build/dist/qa_report.json \
-            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
-            --title "NextBrain CC0 ${RELEASE_TAG}" --notes "${NOTES}"
+      - name: Reserve the fresh tag and publish the exact QA files
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          # The authenticated list includes drafts, which can exist before their tags.
+          gh api --paginate --slurp "repos/$GH_REPO/releases?per_page=100" |
+            jq -e --arg tag "$RELEASE_TAG" 'all(.[][]; .tag_name != $tag)'
+          # Creating the ref fails atomically on collision. Never update or delete a tag.
+          gh api --method POST "repos/$GH_REPO/git/refs" \
+            -f ref="refs/tags/$RELEASE_TAG" -f sha="$GITHUB_SHA" |
+            jq -e --arg sha "$GITHUB_SHA" '.object.sha == $sha'
+          verify_atlas_tag() {
+            gh api "repos/$GH_REPO/git/ref/tags/$RELEASE_TAG" |
+              jq -e --arg sha "$GITHUB_SHA" '.object.type == "commit" and .object.sha == $sha'
+          }
+          verify_atlas_tag
+          {
+            echo "NextBrain CC0 1.0 (doi:10.5522/04/24243835), producer $GITHUB_SHA"
+            echo "QA: $GITHUB_SERVER_URL/$GH_REPO/actions/runs/$QA_RUN_ID"
+            echo
+            sha256sum BrainSurface.usdz manifest.json qa_report.json
+          } > notes.txt
+          gh release create "$RELEASE_TAG" BrainSurface.usdz manifest.json qa_report.json \
+            --verify-tag --title "NextBrain CC0 $RELEASE_TAG" --notes-file notes.txt
+          verify_atlas_tag

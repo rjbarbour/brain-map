@@ -1,8 +1,9 @@
-"""Deterministic offline unit tests for the simplified NextBrain CC0 outer-surface pipeline."""
+"""Deterministic offline unit tests for the NextBrain CC0 atlas pipeline."""
 
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
 
 import nibabel as nib
@@ -118,7 +119,11 @@ def test_inner_spec_maps_distinct_nextbrain_labels():
     assert {"Hippocampus", "Amygdala", "Thalamus", "Hypothalamus", "Caudate", "Putamen"} <= set(spec["deepForebrain"])
     assert spec["ventricles"]["LateralVentricle"]["labelIds"] == [50]
     ids = [i for _, cfg in regions(spec) for i in cfg["labelIds"]]
-    assert len(ids) == len(set(ids))
+    assert len(ids) == len(set(ids)) == 250
+    assert sum(1 if i in spec["midlineLabelIds"] else 2 for i in map(int, spec["brainstem"])) == 153
+    records = dict(regions(spec))
+    assert records["ROI600"]["tier"] == "brainstem_tract"
+    assert records["ROI645"]["tier"] == "brainstem_nucleus"
     assert {436, 465, 521} <= set(spec["midlineLabelIds"]) <= set(ids)
 
 
@@ -165,10 +170,20 @@ def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(tmp_path: Pa
     assert not out.exists()
 
     # Pin the synthetic data and use a representative subset of the real label map.
+    archive = tmp_path / "3dAtlas.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.write(source, "3dAtlas/atlas.labels.argmax.nii.gz")
+        zf.writestr("3dAtlas/lut.freeview.txt", "".join(
+            f"{i}  label_{i}  1 2 3 0\n" for i in [48, 118, 647, 465]
+        ))
+    source = archive
     surface = json.loads(surface_spec.read_text())
     surface["dataset"]["archiveSha256"] = build_surface.sha256_file(source)
     spec_path = tmp_path / "surface.json"
     spec_path.write_text(json.dumps(surface))
+    with pytest.raises(ValueError, match="source_checksum"):
+        build_surface_atlas(source, spec_path, out, include_inner=True)
+    monkeypatch.setattr(build_surface, "SURFACE_SPEC", spec_path)
     inner = json.loads(build_surface.INNER_SPEC.read_text())
     inner["brainstem"] = {i: inner["brainstem"][i] for i in ("647", "465")}
     inner["deepForebrain"] = {"Caudate": {**inner["deepForebrain"]["Caudate"], "labelIds": [48, 118]}}
@@ -183,8 +198,23 @@ def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(tmp_path: Pa
     data = json.loads((out / MANIFEST_FILENAME).read_text())
     structures = {s["entityName"]: s for s in data["structures"]}
     assert len(structures) == len(qa["parts"]) == 9
+    assert qa["archiveSha256"] == build_surface.sha256_file(source)
+    assert qa["manifestBytes"] == (out / MANIFEST_FILENAME).stat().st_size
+    assert qa["exteriorTriangles"] == sum(p["triangles"] for p in qa["parts"][:4]) <= 35000
+    coverage = qa["sourceCoverage"]
+    assert coverage["sourceLabelCount"] == 4
+    assert coverage["sampling"].keys() == coverage["labels"].keys()
+    assert coverage["sampling"]["647"] == {
+        "sampledVoxels": 1, "retainedVoxels": 1, "aboveThresholdVoxels": 1,
+    }
+    assert coverage["brainstemSourceCount"] == 2
+    assert coverage["brainstemEntityCount"] == 3
+    assert coverage["labels"]["465"] == {"lutName": "label_465", "entities": ["ROI465"]}
+    assert coverage["labels"]["647"]["entities"] == ["LeftROI647", "RightROI647"]
     assert data["totalTriangles"] == sum(s["triangleCount"] for s in structures.values()) <= 300000
     assert structures["LeftCaudate"]["sourceLabelIds"] == [48, 118]
+    left = np.array(structures["LeftCaudate"]["centroidMniMm"])
+    np.testing.assert_allclose(structures["RightCaudate"]["centroidMniMm"], left * [-1, 1, 1], atol=0.001)
     assert structures["ROI465"]["hemisphere"] == "midline"
     assert structures["ROI465"]["centroidMniMm"][0] == pytest.approx(0, abs=0.01)
     np.testing.assert_allclose(structures["LeftROI647"]["centroidMniMm"], [-10, -8, -18], atol=0.01)
@@ -193,11 +223,26 @@ def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(tmp_path: Pa
         assert part["openEdges"] == part["nonManifoldEdges"] == 0
         assert part["outwardWinding"]
 
+    original_qa = (out / build_surface.QA_FILENAME).read_text()
+    coverage["sampling"]["118"]["retainedVoxels"] = 0
+    (out / build_surface.QA_FILENAME).write_text(json.dumps(qa))
+    with pytest.raises(ValueError, match="source_coverage"):
+        validate_atlas_dir(out, max_triangles=300000)
+    (out / build_surface.QA_FILENAME).write_text(original_qa)
+
+    structures["LeftCaudate"]["sourceLabelIds"].pop()
+    (out / MANIFEST_FILENAME).write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="source_coverage"):
+        validate_atlas_dir(out, max_triangles=300000)
+
 
 @pytest.mark.parametrize(
     ("field", "value", "reason"),
     [
         ("entityName", "RightHemisphere", "structure_names"),
+        ("id", "RightHemisphere", "structure_names"),
+        ("centroidMniMm", [0, float("nan"), 0], "centroid"),
+        ("hemisphere", "right", "structure_names"),
         ("centroidMniMm", [1e6, 1e6, 1e6], "centroid"),
         ("displayName", "Unexpected edit", "checksum"),
         ("triangleCount", 1, "triangle_count"),
@@ -213,3 +258,116 @@ def test_validator_rejects_inconsistent_manifest(tmp_path: Path, field: str, val
     path.write_text(json.dumps(manifest))
     with pytest.raises(ValueError, match=reason):
         validate_atlas_dir(out)
+
+
+def test_source_coverage_checks_lut_and_absent_ventricular_regions(tmp_path: Path):
+    from tools.atlas_pipeline.inner_masks import source_coverage
+
+    archive = tmp_path / "atlas.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("3dAtlas/lut.freeview.txt", "".join(
+            f"{i} region_{i} 0 0 0 0\n" for i in [50, 328, 383, 620, 688]
+        ))
+    spec = {
+        "deepForebrain": {}, "brainstem": {}, "cranialNerves": {}, "midlineLabelIds": [],
+        "ventricles": {"LateralVentricle": {"labelIds": [50]}},
+    }
+    boxes = [None] * 688
+    boxes[49] = (slice(0, 1),) * 3
+    result = source_coverage(archive, spec, boxes)
+    assert result["lateralVentricleIdsAbsentFromSegmentation"] == [328, 383, 620, 688]
+    boxes[327] = boxes[49]
+    with pytest.raises(ValueError, match="ventricle_coverage"):
+        source_coverage(archive, spec, boxes)
+    spec["brainstem"] = {"50": "Duplicate"}
+    with pytest.raises(ValueError, match="duplicate_label"):
+        source_coverage(archive, spec, boxes)
+    spec["brainstem"] = {"647": "Missing in LUT"}
+    boxes[646] = boxes[49]
+    with pytest.raises(ValueError, match="missing_labels"):
+        source_coverage(archive, spec, boxes)
+
+
+def test_empty_mask_is_rejected():
+    from tools.atlas_pipeline.build_surface import extract_watertight_part
+
+    with pytest.raises(ValueError, match="empty_roi"):
+        extract_watertight_part(np.zeros((2, 2, 2), dtype=bool), np.zeros(3), np.ones(3), "Empty", {}, 0, 0)
+
+
+def test_legacy_centroids_optional_but_bounds_and_schema_required(tmp_path: Path):
+    from tools.atlas_pipeline.build_surface import QA_FILENAME, SURFACE_SPEC, sha256_file
+
+    out = tmp_path / "dist"
+    qa = build_surface_atlas(_make_synthetic_hemi_nifti(tmp_path / "hemi.nii.gz"), SURFACE_SPEC, out)
+    path = out / MANIFEST_FILENAME
+    data = json.loads(path.read_text())
+    for record in data["structures"]:
+        del record["centroidMniMm"]
+    path.write_text(json.dumps(data))
+    qa["manifestSha256"] = sha256_file(path)
+    qa["manifestBytes"] = path.stat().st_size
+    (out / QA_FILENAME).write_text(json.dumps(qa))
+    assert validate_atlas_dir(out) == qa
+    for bounds in [
+        {"min": [1, 2, 3], "max": [0, 0, 0]},
+        {"min": [0, 0], "max": [1, 1]},
+        {"min": [0, 0, 0], "max": [1, 1, float("inf")]},
+        {"min": [0, 0, 0], "max": [1, 1, 1]},
+    ]:
+        path.write_text(json.dumps({**data, "boundsMniMm": bounds}))
+        with pytest.raises(ValueError, match="bounds"):
+            validate_atlas_dir(out)
+    path.write_text(json.dumps({**data, "schemaVersion": "1.invalid"}))
+    with pytest.raises(ValueError, match="schema_version"):
+        validate_atlas_dir(out)
+
+
+def test_qa_rejects_open_edges_inward_faces_and_changed_asset(tmp_path: Path):
+    from tools.atlas_pipeline.build_surface import QA_FILENAME, SURFACE_SPEC
+
+    out = tmp_path / "dist"
+    qa = build_surface_atlas(_make_synthetic_hemi_nifti(tmp_path / "hemi.nii.gz"), SURFACE_SPEC, out)
+    for key, value, reason in [
+        ("openEdges", 1, "watertightness"),
+        ("nonManifoldEdges", 1, "watertightness"),
+        ("outwardWinding", False, "winding"),
+    ]:
+        original = qa["parts"][0][key]
+        qa["parts"][0][key] = value
+        (out / QA_FILENAME).write_text(json.dumps(qa))
+        with pytest.raises(ValueError, match=reason):
+            validate_atlas_dir(out)
+        qa["parts"][0][key] = original
+
+    (out / QA_FILENAME).write_text(json.dumps(qa))
+    (out / USDZ_FILENAME).write_bytes(b"mismatched asset")
+    with pytest.raises(ValueError, match="checksum"):
+        validate_atlas_dir(out)
+
+
+@pytest.mark.parametrize("conflicting_offsets", [False, True])
+def test_group_sampling_retains_rare_ids_through_filtering(conflicting_offsets: bool):
+    from tools.atlas_pipeline.inner_masks import inner_masks
+
+    # A step-two center lattice misses the isolated even-coordinate voxel.
+    # The second rare ID, when present, needs a finer X stride to sample both.
+    labels = np.zeros((23, 16, 16), dtype=np.uint16)
+    labels[:16] = 48
+    labels[22, 8, 8] = 118
+    ids = [48, 118]
+    if conflicting_offsets:
+        labels[3, 8, 8] = 393
+        ids.append(393)
+    spec = {
+        "deepForebrain": {"Caudate": {"labelIds": ids}}, "ventricles": {},
+        "brainstem": {}, "cranialNerves": {}, "midlineLabelIds": [],
+    }
+    [(_, cfg, mask, base, spacing)] = inner_masks(labels, np.zeros(3), np.ones(3), spec)
+    np.testing.assert_array_equal(spacing, [1 if conflicting_offsets else 2, 2, 2])
+    indices = (np.argwhere(mask) * spacing + base).astype(int)
+    assert set(labels[tuple(indices.T)]) == set(ids)
+    assert cfg["sampling"]["118"] == {
+        "sampledVoxels": 1, "retainedVoxels": 1, "aboveThresholdVoxels": 1,
+    }
+    assert cfg["gaussianSigma"] == 0.4

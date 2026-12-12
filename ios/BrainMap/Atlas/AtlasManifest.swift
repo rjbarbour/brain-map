@@ -60,6 +60,9 @@ struct AtlasStructureRecord: Codable, Equatable, Identifiable, Sendable {
 
 struct AtlasManifest: Codable, Equatable, Sendable {
     static let requiredLicense = "CC0-1.0"
+    private static let innerTiers: Set<String> = [
+        "deep_forebrain", "ventricles", "brainstem_nucleus", "brainstem_tract", "cn_root"
+    ]
 
     let schemaVersion: String
     let dataset: AtlasDatasetInfo
@@ -68,7 +71,7 @@ struct AtlasManifest: Codable, Equatable, Sendable {
     let structures: [AtlasStructureRecord]
 
     var hasInterior: Bool {
-        structures.contains { !AtlasLayers.outerTiers.contains($0.tier) }
+        structures.contains { Self.innerTiers.contains($0.tier) }
     }
 
     /// Orientation-preserving (det = +1) transform from MNI152 RAS+ (mm)
@@ -82,7 +85,7 @@ struct AtlasManifest: Codable, Equatable, Sendable {
 
     static func decode(from data: Data) throws -> AtlasManifest {
         let manifest = try JSONDecoder().decode(AtlasManifest.self, from: data)
-        guard manifest.schemaVersion.hasPrefix("1.") else {
+        guard manifest.schemaVersion.wholeMatch(of: #/1\.[0-9]+\.[0-9]+/#) != nil else {
             throw AtlasManifestError.unsupportedSchema(manifest.schemaVersion)
         }
         guard manifest.dataset.license == requiredLicense else {
@@ -128,8 +131,13 @@ struct AtlasManifest: Codable, Equatable, Sendable {
             if AtlasLayers.outerTiers.contains(record.tier) {
                 let key = "\(record.tier):\(record.hemisphere)"
                 guard exterior.insert(key).inserted else { throw AtlasManifestError.invalidStructure(key) }
-            } else if record.sourceLabelIds?.isEmpty != false {
-                throw AtlasManifestError.invalidStructure(record.id)
+            } else {
+                guard Self.innerTiers.contains(record.tier),
+                      ["left", "right", "midline"].contains(record.hemisphere),
+                      let ids = record.sourceLabelIds, !ids.isEmpty,
+                      ids.allSatisfy({ $0 > 0 }), Set(ids).count == ids.count else {
+                    throw AtlasManifestError.invalidStructure(record.id)
+                }
             }
         }
         guard remaining == 0 else { throw AtlasManifestError.invalidStructure("totalTriangles") }

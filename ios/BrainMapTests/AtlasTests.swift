@@ -1,6 +1,8 @@
 import Foundation
+import Metal
 import RealityKit
 import XCTest
+import simd
 @testable import BrainMap
 
 final class AtlasTests: XCTestCase {
@@ -68,6 +70,7 @@ final class AtlasTests: XCTestCase {
 
     func testMalformedRecordsAndBoundsAreRejected() {
         for (old, new) in [
+            ("1.0.0", "1.invalid"), ("1.0.0", "1..0"),
             ("hip-L", "outer"), ("LeftHippocampus", "Shell"),
             ("deep_forebrain", " "), ("[50,50,50]", "[-50,50,50]"),
             ("[-50,-50,-50]", "[60,-50,-50]"),
@@ -128,8 +131,12 @@ final class AtlasTests: XCTestCase {
     func testInvalidStagedCatalogueFallsBackBeforeLoadingGeometry() async throws {
         let data = try JSONEncoder().encode(catalogue(expanded: true))
         let json = String(decoding: data, as: UTF8.self)
-        for field in ["centroidMniMm", "sourceLabelIds", "totalTriangles"] {
-            let invalid = json.replacingOccurrences(of: field, with: "missing")
+        for (field, replacement) in [
+            ("centroidMniMm", "missing"), ("sourceLabelIds", "missing"), ("totalTriangles", "missing"),
+            ("deep_forebrain", "unknown"), ("left", "unknown"), ("[326]", "[0]"), ("[326]", "[326,326]")
+        ] {
+            let invalid = json.replacingOccurrences(of: field, with: replacement)
+            XCTAssertNotEqual(json, invalid)
             let result = await AtlasLoader.load(manifestData: { Data(invalid.utf8) }) {
                 XCTFail("Invalid \(field) should prevent geometry loading")
                 return Entity()
@@ -166,8 +173,18 @@ final class AtlasTests: XCTestCase {
             XCTAssertEqual(hip.components[OpacityComponent.self]?.opacity, 0.6)
             XCTAssertEqual(scene.root.scale.x, 1.5, accuracy: 1e-5)
             XCTAssertEqual(scene.root.orientation.act([1, 0, 0]).z, 1, accuracy: 1e-5)
-            if let material = hip.components[ModelComponent.self]?.materials.first as? CustomMaterial {
-                XCTAssertEqual(material.custom.value, clip.shaderUniform)
+            if MTLCreateSystemDefaultDevice() != nil {
+                for (name, node) in scene.nodes {
+                    let material = try XCTUnwrap(
+                        node.components[ModelComponent.self]?.materials.first as? CustomMaterial, name
+                    )
+                    XCTAssertEqual(material.custom.value, clip.shaderUniform, name)
+                }
+            }
+            // Change the uniform while the exterior is hidden, then show it again.
+            if hidden {
+                clip.sagittal.flipDirection.toggle()
+                scene.update(camera: camera, clip: clip, layers: layers)
             }
         }
     }

@@ -13,16 +13,19 @@
       "colorHex": "#FF8967"
     },
     "Thalamus": {
+      "samplingOffset": [5, 2, 4],
       "displayName": "Thalamus",
       "labelIds": [190, 191, 218, 219, 220, 221, 222, 223, 224, 225, 252, 253, 254, 274, 282, 283, 284, 285, 286, 303, 312, 313, 314, 350, 378, 379, 380, 381, 382, 394, 395, 396, 397, 398, 399, 423, 424, 425, 426, 441, 442, 443, 454, 458, 478, 479, 484, 492, 504, 505, 508, 510, 512, 517, 519, 578, 811, 813],
       "colorHex": "#D69DED"
     },
     "Hypothalamus": {
+      "samplingOffset": [2, 2, 1],
       "displayName": "Hypothalamus",
       "labelIds": [147, 149, 150, 160, 181, 192, 193, 194, 196, 207, 227, 228, 229, 230, 232, 243, 244, 245, 255, 256, 268, 275, 297, 304, 305, 306, 307, 308],
       "colorHex": "#FBB563"
     },
     "Caudate": {
+      "samplingOffset": [2, 3, 3],
       "displayName": "Caudate nucleus",
       "labelIds": [48, 118, 393],
       "colorHex": "#5AD2CB"
@@ -73,6 +76,7 @@
     "535": "Trochlear nerve root (CN IV)",
     "624": "Facial nerve root (CN VII)"
   },
+  "brainstemTractIds": [403, 412, 415, 471, 499, 515, 525, 526, 528, 531, 543, 586, 591, 592, 600, 655, 677, 687, 697, 779, 827, 828, 829],
   "brainstem": {
     "310": "Substantia nigra, pars reticulata (SNr)",
     "352": "Substantia nigra, pars compacta (SNc)",

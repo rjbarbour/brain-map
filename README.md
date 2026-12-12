@@ -23,9 +23,9 @@ bash ci_scripts/ci_post_clone.sh
 
 The app loads its bundled atlas offline. The four-part surface still works without the exterior toggle. Clean PR builds and missing or mismatched bundles show **Procedural Preview**.
 
-1. Run [Build CC0 Atlas Release](.github/workflows/build-atlas-release.yml) on the reviewed revision with the defaults `include_inner=true` and `publish=false`. Review source coverage, mesh names, counts, geometry and checksums in the manifest and QA report.
-2. For publication, rerun that revision with `include_inner=true`, `publish=true` and a fresh `release_tag` in the form `atlas-inner-vX.Y.Z`. Never replace an existing release.
-3. Verify the tag's commit and independently compute SHA-256 for the released `BrainSurface.usdz` and `manifest.json`. Compare both with the publication QA report, then update `ATLAS_RELEASE_TAG`, `ATLAS_USDZ_SHA256` and `ATLAS_MANIFEST_SHA256` together in [ci_post_clone.sh](ios/ci_scripts/ci_post_clone.sh). Xcode Cloud validates both files before generating the project. Keep generated data out of Git.
+1. Run [Build CC0 Atlas Release](.github/workflows/build-atlas-release.yml) on the reviewed commit with `include_inner=true` and `publish=false` (the defaults). Download the successful run’s `atlas-inner-<attempt>` artifact. Review the mesh, manifest, source coverage, geometry and checksums. Record the producer commit, run ID and SHA-256 of `qa_report.json`.
+2. Once authorised, dispatch the same workflow on that exact commit with `include_inner=true`, `publish=true`, the reviewed `qa_run_id` and `qa_report_sha256`, and a fresh `release_tag` of the form `atlas-inner-vX.Y.Z`. Publication uses the reviewed files without rebuilding. Stop on a tag, draft or release collision. If publication fails after reserving a tag, leave it intact and investigate before choosing a new tag.
+3. Verify the tag's commit and independently compute SHA-256 for the released `BrainSurface.usdz` and `manifest.json`. Compare both with the reviewed QA report, then update `ATLAS_RELEASE_TAG`, `ATLAS_USDZ_SHA256` and `ATLAS_MANIFEST_SHA256` together in [ci_post_clone.sh](ios/ci_scripts/ci_post_clone.sh). Xcode Cloud validates both files before generating the project. Keep generated data out of Git.
 
 ## Project resources
 
