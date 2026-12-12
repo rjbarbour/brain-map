@@ -37,8 +37,8 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # Pilot only when all three candidate pins are empty.
-          issue, pr = 146, 158
-          head = "ea274408e3f340093d2956711525402acd5b58c8"
+          issue, pr = 147, 162
+          head = "f127d12375c8f275ee0be5a194c18f86daf4d184"
           base = "f3999a1d665949943a88d526c4b5c02010e4eb89"
 
           control = ".github/workflows/swift-component-diff-probe.yml"
