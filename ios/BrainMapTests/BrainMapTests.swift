@@ -7,7 +7,7 @@ import simd
 final class BrainMapTests: XCTestCase {
     func testVersionLabelMatchesRelease() {
         XCTAssertEqual(BrainMapScene.headerTitle, "Brain Map")
-        XCTAssertEqual(BrainMapScene.versionLabel, "v0.2.4")
+        XCTAssertEqual(BrainMapScene.versionLabel, "v0.3.0")
     }
 
     @MainActor
@@ -123,5 +123,35 @@ final class BrainMapTests: XCTestCase {
         XCTAssertEqual(result.sourceBadge, "Procedural Preview")
         XCTAssertEqual(result.rootEntity.name, "BrainRoot")
         XCTAssertFalse(result.rootEntity.children.isEmpty)
+    }
+
+    func testClipPlaneStateUniformPackingClampingAndReset() {
+        var clip = ClipPlaneState()
+        XCTAssertFalse(clip.hasActiveClip)
+        XCTAssertEqual(Int(round(clip.shaderUniform.w)), 0)
+
+        // Out-of-bounds MNI inputs must clamp to boundsMniMm
+        clip.sagittal = ClipAxisState(isEnabled: true, positionMm: 999.0, flipDirection: false)
+        clip.coronal = ClipAxisState(isEnabled: true, positionMm: -999.0, flipDirection: false)
+        clip.axial = ClipAxisState(isEnabled: true, positionMm: 25.0, flipDirection: false)
+        XCTAssertTrue(clip.hasActiveClip)
+
+        let u = clip.shaderUniform
+        // Clamped MNI = (85, -120, 25) -> RK = (-0.085, +0.025, -0.120)
+        XCTAssertEqual(u.x, -0.085, accuracy: 1e-6)
+        XCTAssertEqual(u.y, 0.025, accuracy: 1e-6)
+        XCTAssertEqual(u.z, -0.120, accuracy: 1e-6)
+        // Flags: modeX=2 (unflipped sagittal), modeY=1 (unflipped axial), modeZ=1 (unflipped coronal)
+        // Packed = 2 | (1 << 2) | (1 << 4) = 2 + 4 + 16 = 22
+        XCTAssertEqual(Int(round(u.w)), 22)
+
+        // Flip sagittal: modeX becomes 1 -> 1 + 4 + 16 = 21
+        clip.sagittal.flipDirection = true
+        XCTAssertEqual(Int(round(clip.shaderUniform.w)), 21)
+
+        // Reset disables all 3 axes and clears flags to 0
+        clip.reset()
+        XCTAssertFalse(clip.hasActiveClip)
+        XCTAssertEqual(Int(round(clip.shaderUniform.w)), 0)
     }
 }
