@@ -19,13 +19,14 @@ final class RelatedAnatomyTests: XCTestCase {
     }
 
     private func copy(
-        _ entry: Content.Entry, id: String? = nil, name: String? = nil, related: [Link]? = nil
+        _ entry: Content.Entry, id: String? = nil, name: String? = nil, related: [Link]? = nil,
+        citationKeys: [String]? = nil
     ) -> Content.Entry {
         Content.Entry(
             id: id ?? entry.id, preferredName: name ?? entry.preferredName, aliases: entry.aliases,
             sourceIDs: entry.sourceIDs, leftRecordID: entry.leftRecordID, rightRecordID: entry.rightRecordID,
             parentID: entry.parentID, location: entry.location, description: entry.description,
-            function: entry.function, related: related ?? entry.related, citationKeys: entry.citationKeys
+            function: entry.function, related: related ?? entry.related, citationKeys: citationKeys ?? entry.citationKeys
         )
     }
 
@@ -60,7 +61,7 @@ final class RelatedAnatomyTests: XCTestCase {
         }
         XCTAssertEqual(entries, originalEntries)
         XCTAssertEqual(citations, originalCitations)
-        XCTAssertFalse(try entry("D").citationKeys.contains("Human"))
+        XCTAssertEqual(try entry("D").citationKeys, ["AtlasH", "Human", "AJ"])
         let dl = try XCTUnwrap(matches("D").last?.relationship.reason)
         let ld = try XCTUnwrap(matches("L").first?.relationship.reason)
         XCTAssertNotEqual(dl, ld)
@@ -68,6 +69,21 @@ final class RelatedAnatomyTests: XCTestCase {
             XCTAssertTrue(reason.contains("rats"))
             XCTAssertTrue(reason.contains("may"))
         }
+    }
+
+    func testGlobalEvidenceSurvivesMissingEntryKey() throws {
+        let d = try entry("D")
+        let local = copy(d, citationKeys: d.citationKeys.filter { $0 != "Human" })
+        XCTAssertFalse(local.citationKeys.contains("Human"))
+        let entries = Content.entries.map { $0.id == "D" ? local : $0 }
+        let actual = matches("D", entries: entries)
+
+        XCTAssertEqual(actual.map(\.target), [try entry("H"), try entry("L")])
+        XCTAssertEqual(actual.map(\.relationship), d.related)
+        let atlas = try XCTUnwrap(Content.citations.first { $0.key == "AtlasH" })
+        let human = try XCTUnwrap(Content.citations.first { $0.key == "Human" })
+        let aj = try XCTUnwrap(Content.citations.first { $0.key == "AJ" })
+        XCTAssertEqual(actual.map(\.citations), [[atlas, human], [aj]])
     }
 
     func testNoInferredReverseParentSharedFunctionOrTransitiveLink() throws {
