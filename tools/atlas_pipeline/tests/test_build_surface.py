@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import zipfile
 from pathlib import Path
@@ -17,6 +18,8 @@ from tools.atlas_pipeline.build_surface import (
     mni_mm_to_realitykit_m,
     validate_atlas_dir,
 )
+
+INNER_TIERS = ("deep_forebrain", "ventricles", "brainstem_nucleus", "brainstem_tract", "cn_root")
 
 
 def _make_synthetic_hemi_nifti(path: Path) -> Path:
@@ -114,6 +117,7 @@ def test_inner_spec_maps_distinct_nextbrain_labels():
     from tools.atlas_pipeline.inner_masks import regions
 
     spec = json.loads(INNER_SPEC.read_text())
+    assert {cfg["tier"] for _, cfg in regions(spec)} == set(INNER_TIERS)
     assert len(spec["brainstem"]) == 79
     assert {"310", "352", "385", "465", "521", "589", "693", "717", "724", "725"} <= set(spec["brainstem"])
     assert {"Hippocampus", "Amygdala", "Thalamus", "Hypothalamus", "Caudate", "Putamen"} <= set(spec["deepForebrain"])
@@ -152,7 +156,8 @@ def test_inner_masks_reject_absent_or_distant_midline_labels():
     np.testing.assert_allclose(base + [center, 0, 0] * spacing, [0, 1, 1])
 
 
-def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(tmp_path: Path, monkeypatch):
+@pytest.fixture
+def expanded_atlas(tmp_path: Path, monkeypatch):
     from tools.atlas_pipeline import build_surface
 
     source = _make_synthetic_hemi_nifti(tmp_path / "hemi.nii.gz")
@@ -195,6 +200,13 @@ def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(tmp_path: Pa
     monkeypatch.setattr(build_surface, "INNER_SPEC", inner_path)
 
     qa = build_surface_atlas(source, spec_path, out, include_inner=True)
+    return source, out, qa
+
+
+def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(expanded_atlas):
+    from tools.atlas_pipeline import build_surface
+
+    source, out, qa = expanded_atlas
     data = json.loads((out / MANIFEST_FILENAME).read_text())
     structures = {s["entityName"]: s for s in data["structures"]}
     assert len(structures) == len(qa["parts"]) == 9
@@ -234,6 +246,37 @@ def test_expanded_atlas_mirrors_centroids_and_preserves_tiny_labels(tmp_path: Pa
     (out / MANIFEST_FILENAME).write_text(json.dumps(data))
     with pytest.raises(ValueError, match="source_coverage"):
         validate_atlas_dir(out, max_triangles=300000)
+
+
+@pytest.mark.parametrize("tier", [*INNER_TIERS, "brainstem_tracts", "cortex"])
+def test_validator_inner_tier_contract(expanded_atlas, tier: str):
+    from tools.atlas_pipeline.build_surface import QA_FILENAME
+
+    _, out, qa = expanded_atlas
+    manifest_path = out / MANIFEST_FILENAME
+    qa_path = out / QA_FILENAME
+    original_manifest = manifest_path.read_bytes()
+    original_qa = qa_path.read_bytes()
+    manifest = json.loads(original_manifest)
+    entity = "LeftROI647"
+    record = next(s for s in manifest["structures"] if s["entityName"] == entity)
+    record["tier"] = tier
+
+    try:
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        saved = manifest_path.read_bytes()
+        updated = {**qa, "manifestBytes": len(saved), "manifestSha256": hashlib.sha256(saved).hexdigest()}
+        qa_path.write_text(json.dumps(updated), encoding="utf-8")
+        if tier in INNER_TIERS:
+            assert validate_atlas_dir(out, max_triangles=300000) == updated
+        else:
+            with pytest.raises(ValueError, match="tier") as error:
+                validate_atlas_dir(out, max_triangles=300000)
+            assert entity in str(error.value)
+            assert tier in str(error.value)
+    finally:
+        manifest_path.write_bytes(original_manifest)
+        qa_path.write_bytes(original_qa)
 
 
 @pytest.mark.parametrize(
