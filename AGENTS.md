@@ -28,6 +28,15 @@ Brain Map is a personal iOS/iPadOS project distributed through **TestFlight Inte
 - For an authorised PR, arrange independent review (a fresh code audit counts), address findings and verify the applicable checks on the latest commit. Once green and mergeable, squash-merge and verify applicable post-merge checks. No extra owner approval is required unless the user or an enforced rule requires it. If GitHub auto-merge is off, monitor checks and perform the merge directly through the PR.
 - Keep outstanding physical-device acceptance in `status:review` and use `Refs #<ID>`. Check the specific dependency before delaying later work. An open issue or milestone alone does not block implementation. Defer closure and any decision that actually needs device feedback. Never claim an unperformed check.
 
+## Continuous dispatch
+
+During delegated delivery, reassess the board on each admission, claim, completion or change of dependency. One session can cover multiple coordinating roles.
+
+- **PM** prepares the next independent issues against the [readiness checklist](.agents/skills/backlog-triage/references/dor-checklist.md) as workers claim work. Publish each Ready item as soon as it qualifies.
+- **Engineering manager** checks existing owners, PRs and file overlap, then assigns every unclaimed independent Ready item with available capacity. Confirm the worker has started. Keep dispatching while other branches await CI, review or release. A release hold on `main` only delays conflicting merges.
+- **Scrum Master** checks for unclaimed Ready work, missing worker starts and stalled handoffs. Resolve routine decisions, secure an owner for each open dependency and verify the result. When the queue runs dry, help the PM separate independent work by interface, fixture or file. If no useful split exists, record the dependency instead of creating filler work.
+- Split implementation, tests against agreed contracts, evidence gathering and review wherever independent. Give each writable path one owner at a time. Keep one PR per issue and a single merge coordinator for shared delivery. Scale to actual capacity and dependencies without a fixed worker count.
+
 ## Worker handoffs
 
 - When delegating, name the issue, the coordinator and who will merge. Include these handoff rules in the brief, including for workers on older checkouts.
