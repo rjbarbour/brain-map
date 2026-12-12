@@ -102,6 +102,14 @@ final class RelatedAnatomyTests: XCTestCase {
         XCTAssertTrue(matches("H", entries: Content.entries + [h]).isEmpty)
     }
 
+    func testReorderedAuthoredLinksKeepCustomReasonVerbatim() throws {
+        let h = try entry("H")
+        let custom = Link(id: "D", reason: "  Fixture reason.\n", citationKeys: ["Human"])
+        let hs = try XCTUnwrap(h.related.first { $0.id == "S" })
+        let entries = [copy(h, related: [custom, hs]), try entry("S"), try entry("D")]
+        XCTAssertEqual(matches("H", entries: entries).map(\.relationship), [custom, hs])
+    }
+
     func testMissingOrAmbiguousTargetDoesNotHideSibling() throws {
         let s = try entry("S")
         for entries in [Content.entries.filter { $0.id != "S" }, Content.entries + [s]] {
@@ -131,6 +139,7 @@ final class RelatedAnatomyTests: XCTestCase {
             [Link(id: blank, reason: hs.reason, citationKeys: hs.citationKeys)],
             [Link(id: "H", reason: hs.reason, citationKeys: hs.citationKeys)],
             [hs, Link(id: "S", reason: "Another reason", citationKeys: ["Human"])],
+            [hs, Link(id: "S", reason: blank, citationKeys: hs.citationKeys)],
             [Link(id: "S", reason: blank, citationKeys: hs.citationKeys)],
             [Link(id: "S", reason: hs.reason, citationKeys: [])],
             [Link(id: "S", reason: hs.reason, citationKeys: ["Human", blank])],
