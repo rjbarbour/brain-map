@@ -10,10 +10,12 @@ enum RelatedAreaResolver {
         guard let source = AnatomyContentV1.entries.first(where: { $0.id == current.conceptID }),
               resolve(source, side: current.side)?.destination == current else { return [] }
 
+        var seen = Set<String>()
         return AnatomyRelationshipLookup.matches(
             from: current.conceptID, entries: AnatomyContentV1.entries, citations: AnatomyContentV1.citations
         ).compactMap { evidence in
-            guard let resolved = resolve(evidence.target, side: current.side) else { return nil }
+            guard let resolved = resolve(evidence.target, side: current.side),
+                  seen.insert(resolved.destination.recordID).inserted else { return nil }
             return Option(destination: resolved.destination, content: resolved.content, evidence: evidence)
         }
     }
