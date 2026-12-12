@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Keep the gesture surface fixed. Extra render space on the displaced side
 /// lets a zoomed landmark scroll back into view without changing the orbit pivot.
-struct ViewportGeometry {
+struct ViewportGeometry: Equatable {
     let size: CGSize
     private let shift: CGFloat
 
@@ -23,6 +23,10 @@ struct ViewportGeometry {
     func localPoint(_ point: CGPoint) -> CGPoint? {
         guard CGRect(origin: .zero, size: size).contains(point) else { return nil }
         return CGPoint(x: point.x, y: point.y + abs(shift) - shift)
+    }
+
+    func workspacePoint(_ point: CGPoint) -> CGPoint {
+        CGPoint(x: point.x, y: point.y - abs(shift) + shift)
     }
 
     static let drawerInset: CGFloat = 14
@@ -190,6 +194,7 @@ struct ContentView: View {
     @State private var inspection = InspectionState()
     @State private var scene: AtlasScene?
     @State private var sheet: Sheet?
+    @State private var labelsEnabled = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -261,7 +266,7 @@ struct ContentView: View {
             let wide = ViewportGeometry.isWide(proxy.size)
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                InspectionViewport(scene: scene, inspection: $inspection)
+                InspectionViewport(scene: scene, inspection: $inspection, labelsEnabled: labelsEnabled)
                     .id(ObjectIdentifier(scene))
                 if inspection.panel != nil || inspection.selection != nil {
                     drawer(scene, wide: wide, size: proxy.size)
@@ -338,6 +343,9 @@ struct ContentView: View {
                             inspection.camera.apply(preset)
                         }
                     }
+                    if scene.manifest != nil {
+                        Toggle("Labels", isOn: $labelsEnabled)
+                    }
                 } label: {
                     toolLabel("View", "view.3d")
                 }
@@ -404,25 +412,82 @@ struct ContentView: View {
 private struct InspectionViewport: View {
     let scene: AtlasScene
     @Binding var inspection: InspectionState
+    let labelsEnabled: Bool
     @State private var projection: RealityViewCameraContent?
+    @State private var labelSnapshot: LabelSnapshot?
+    @State private var labelUpdates = LabelUpdates()
+
+    private struct LabelFrame: Equatable {
+        let enabled: Bool
+        let geometry: ViewportGeometry
+        let camera: BrainCameraState
+        let clip: ClipPlaneState
+        let layers: AtlasLayers
+        let selection: AtlasStructureRecord?
+        let surroundings: Float
+    }
+
+    private struct LabelSnapshot {
+        let frame: LabelFrame
+        let revision: UInt64
+        let samples: [String: [ExteriorLabelPlacement.Sample]]
+    }
+
+    // RealityView can update again before its previous sample can be published.
+    // Only the most recently sampled display may publish a result.
+    private final class LabelUpdates {
+        var frame: LabelFrame?
+        var revision: UInt64 = 0
+    }
 
     var body: some View {
         GeometryReader { proxy in
             let geometry = ViewportGeometry(size: proxy.size, position: inspection.position)
+            let frame = LabelFrame(enabled: labelsEnabled && projection != nil && scene.manifest != nil,
+                                   geometry: geometry, camera: inspection.camera, clip: inspection.clip,
+                                   layers: inspection.layers, selection: inspection.selection,
+                                   surroundings: inspection.surroundings)
+            let snapshot = labelSnapshot
+            let sampleRevision = snapshot?.frame == frame ? snapshot?.revision : nil
             RealityView { content in
                 content.camera = .virtual
                 content.add(scene.lens)
                 content.add(scene.root)
                 content.add(BrainMapScene.makeLightingRig())
                 projection = content
-            } update: { _ in
+            } update: { content in
                 scene.update(camera: inspection.camera, clip: inspection.clip, layers: inspection.layers,
                              selected: inspection.selection, viewport: proxy.size,
                              surroundings: inspection.surroundings)
+                guard labelUpdates.frame != frame else { return }
+                labelUpdates.frame = frame
+                labelUpdates.revision &+= 1
+                let revision = labelUpdates.revision
+                guard frame.enabled else { return }
+                let samples = scene.exteriorLabelSamples(
+                    in: CGRect(origin: .zero, size: geometry.size),
+                    project: { content.project(point: $0, to: .local).map(geometry.workspacePoint) },
+                    ray: { point in
+                        guard let local = geometry.localPoint(point),
+                              let ray = content.ray(through: local, in: .local, to: .scene) else { return nil }
+                        return AtlasRay(origin: ray.origin, direction: ray.direction)
+                    }
+                )
+                Task { @MainActor in
+                    guard labelUpdates.revision == revision else { return }
+                    labelSnapshot = LabelSnapshot(frame: frame, revision: revision, samples: samples)
+                }
             }
             .frame(width: geometry.renderSize.width, height: geometry.renderSize.height)
             .position(geometry.renderCenter)
             .allowsHitTesting(false)
+
+            // The viewport is already laid out beside or above every control panel.
+            // The clipped viewport rectangle is the complete placement area.
+            ExteriorLabelOverlay(workspace: CGRect(origin: .zero, size: geometry.size), exclusions: [],
+                                 selectedID: frame.selection?.id, enabled: frame.enabled,
+                                 manifest: scene.manifest, currentRevision: labelUpdates.revision,
+                                 sampleRevision: sampleRevision ?? .max, samples: snapshot?.samples ?? [:])
 
             Color.clear
                 .frame(width: proxy.size.width, height: proxy.size.height)
@@ -453,6 +518,9 @@ private struct InspectionViewport: View {
                     })
         }
         .clipped()
+        .onChange(of: labelsEnabled) { _, enabled in
+            if !enabled { labelSnapshot = nil }
+        }
     }
 }
 
