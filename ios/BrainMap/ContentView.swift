@@ -5,7 +5,7 @@ import simd
 
 enum BrainMapScene {
     static let headerTitle = "Brain Map"
-    static let versionLabel = "v0.2.1"
+    static let versionLabel = "v0.2.2"
 
     @MainActor
     static func makeBrainEntity() -> Entity {

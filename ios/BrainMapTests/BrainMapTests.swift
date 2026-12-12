@@ -5,7 +5,7 @@ import XCTest
 final class BrainMapTests: XCTestCase {
     func testVersionLabelMatchesRelease() {
         XCTAssertEqual(BrainMapScene.headerTitle, "Brain Map")
-        XCTAssertEqual(BrainMapScene.versionLabel, "v0.2.1")
+        XCTAssertEqual(BrainMapScene.versionLabel, "v0.2.2")
     }
 
     @MainActor
