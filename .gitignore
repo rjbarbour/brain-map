@@ -1,0 +1,23 @@
+# Generated Xcode project (regenerated via XcodeGen from ios/project.yml)
+*.xcodeproj
+
+# Xcode build & user artifacts
+DerivedData/
+.build/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+*.xcresult
+xcuserdata/
+*.xccheckout
+*.moved-aside
+
+# Secrets / local signing artifacts
+*.p8
+*.p12
+*.mobileprovision
+ExportOptions.plist
+
+# macOS
+.DS_Store
