@@ -119,6 +119,11 @@ final class SurroundingsTests: XCTestCase {
         try check(front: "outer", picked: "outer", distance: 0.25)
         state.surroundings = 0.2
         try check(front: "outer", picked: "hip-L", distance: 0.25)
+        let peer = try XCTUnwrap(scene.nodes["RightHippocampus"])
+        let originalPosition = peer.position
+        peer.position = [0.02, 0, 0.07]
+        try check(front: "hip-R", picked: "hip-L", distance: 0.22)
+        peer.position = originalPosition
         state.surroundings = 0
         try check(front: "hip-L", picked: "hip-L", distance: 0.29)
         let peerOrigin = SIMD3<Float>(-0.018, 0, 0.3)
