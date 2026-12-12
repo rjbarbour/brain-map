@@ -29,7 +29,6 @@ concurrency:
 
 jobs:
   verify:
-    if: github.repository == 'rjbarbour/brain-map' && github.ref == 'refs/heads/main'
     runs-on: macos-26
     timeout-minutes: 35
     defaults:
@@ -44,6 +43,11 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
 
     steps:
+      - name: Require dispatch from the project's main branch
+        run: |
+          [[ "$GITHUB_REPOSITORY" == rjbarbour/brain-map && "$GITHUB_REF" == refs/heads/main ]] ||
+            { echo "::error::Dispatch this workflow from rjbarbour/brain-map main"; exit 1; }
+
       - name: Checkout workflow revision and repository branches
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -78,6 +82,8 @@ jobs:
           git checkout --quiet --detach "$CANDIDATE"
           [[ "$(git rev-parse HEAD)" == "$CANDIDATE" ]]
           script=ios/ci_scripts/ci_post_clone.sh
+          # The integrated candidate must use the staging code reviewed on main.
+          git diff --exit-code --quiet "$GITHUB_WORKFLOW_SHA" HEAD -- "$script"
           [[ "$(git ls-files -s "$script" | cut -d' ' -f1)" == 100755 && -x "$script" ]]
           python3 -I - <<'PY'
           import os, re, sys
@@ -213,17 +219,22 @@ jobs:
               sys.exit("Expected one generated test run")
           run = runs[0]
           plan = plistlib.loads(run.read_bytes())
-          if "TestConfigurations" in plan:
+          version = plan.get("__xctestrun_metadata__", {}).get("FormatVersion", 1)
+          if version == 2:
               config, = plan["TestConfigurations"]
               if not config.get("IsEnabled", True):
                   sys.exit("Inactive configuration")
               target, = config["TestTargets"]
-          else:
+              name = target["BlueprintName"]
+          elif version == 1:
               key, = [key for key in plan if key != "__xctestrun_metadata__"]
               target = plan[key]
+              name = target.get("BlueprintName", key)
               if key != "BrainMapTests":
                   sys.exit("Unexpected test target")
-          if (target.get("BlueprintName", "BrainMapTests") != "BrainMapTests"
+          else:
+              sys.exit("Unknown test run format")
+          if (name != "BrainMapTests"
                   or target.get("UseDestinationArtifacts") or not target.get("IsEnabled", True)):
               sys.exit("Expected local BrainMapTests products")
 
