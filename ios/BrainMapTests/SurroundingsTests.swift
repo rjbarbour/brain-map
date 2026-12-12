@@ -123,6 +123,10 @@ final class SurroundingsTests: XCTestCase {
         let originalPosition = peer.position
         peer.position = [0.02, 0, 0.07]
         try check(front: "hip-R", picked: "hip-L", distance: 0.22)
+        state.surroundings = 0
+        try check(front: "hip-L", picked: "hip-L", distance: 0.29)
+        state.surroundings = 0.2
+        try check(front: "hip-R", picked: "hip-L", distance: 0.22)
         peer.position = originalPosition
         state.surroundings = 0
         try check(front: "hip-L", picked: "hip-L", distance: 0.29)
@@ -266,6 +270,36 @@ final class SurroundingsTests: XCTestCase {
         XCTAssertEqual(state.clip, cut)
         render(state, in: scene)
         try assertOpacity(scene, [1, 1, 0.14, 0])
+    }
+
+    @MainActor
+    func testSliceResetKeepsOrbitPositionAndFade() async throws {
+        var state = InspectionState()
+        let scene = try fixture(&state)
+        let target = try XCTUnwrap(scene.manifest?.structures.first)
+        state.select(target, in: scene)
+        state.surroundings = 0.2
+        render(state, in: scene)
+        state.camera.updateDrag(translationWidth: 10, translationHeight: -8)
+        state.camera.commitDrag()
+        state.position.moveUp()
+        let moved = state
+        state.togglePanel(.slice)
+        XCTAssertNotNil(state.sliceEntry.proposal)
+        XCTAssertFalse(state.clip.hasActiveClip)
+        let session = try XCTUnwrap(state.sliceSession)
+        XCTAssertTrue(state.advanceSlice(positionMm: 5, session: session))
+        XCTAssertTrue(state.clip.hasActiveClip)
+        render(state, in: scene)
+        state.resetSlices()
+        render(state, in: scene)
+        XCTAssertFalse(state.clip.hasActiveClip)
+        XCTAssertEqual(state.camera, moved.camera)
+        XCTAssertEqual(state.position, moved.position)
+        XCTAssertEqual(state.selection, target)
+        XCTAssertEqual(state.layers, moved.layers)
+        XCTAssertEqual(state.surroundings, 0.2)
+        try assertOpacity(scene, [1, 0.1, 0.2, 0])
     }
 
     @MainActor
