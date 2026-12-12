@@ -38,7 +38,7 @@ jobs:
 
           # The only four pins changed for subsequent candidates.
           issue, pr = 141, 142
-          head = "4719984290437f4c990fd0525c47e00a590f2060"
+          head = "aa759d731f0eed20e374b362ae1ce7592c477298"
           base = "f3999a1d665949943a88d526c4b5c02010e4eb89"
 
           control = ".github/workflows/swift-diff-probe.yml"
