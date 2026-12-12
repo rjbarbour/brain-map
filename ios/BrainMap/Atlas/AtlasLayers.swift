@@ -32,21 +32,21 @@ struct AtlasLayers: Equatable {
         }
         setOpacity(1, for: record.tier)
     }
+}
 
-    @MainActor
-    func apply(to nodes: [String: Entity], manifest: AtlasManifest,
-               only: String? = nil, previous: AtlasLayers? = nil) {
-        for record in manifest.structures {
-            guard let node = nodes[record.entityName] else { continue }
-            let alpha = opacity[record.tier] ?? 1
-            if let previous, (previous.opacity[record.tier] ?? 1) == alpha { continue }
-            node.isEnabled = alpha > 0 && (only == nil || only == record.id)
-            if alpha > 0 && alpha < 1 {
-                node.components.set(OpacityComponent(opacity: alpha))
-            } else {
-                node.components.remove(OpacityComponent.self)
-            }
-        }
+/// Always start with the current layer settings, never the previous slider output.
+private struct AtlasVisibility: Equatable {
+    let layers: AtlasLayers
+    let selectedID: String?
+    let surroundings: Float?
+    let isolatedID: String?
+
+    func opacity(for record: AtlasStructureRecord) -> Float {
+        let base = layers.opacity[record.tier] ?? 1
+        guard base > 0 else { return 0 }
+        if let isolatedID { return record.id == isolatedID ? 1 : 0 }
+        guard let selectedID, let surroundings else { return base }
+        return record.id == selectedID ? 1 : base * surroundings
     }
 }
 
@@ -61,8 +61,8 @@ final class AtlasScene {
     let canClip: Bool
     private let picker: AtlasPicker?
     private var displayedClip: ClipPlaneState
-    private var layers = AtlasLayers()
-    private var isolatedID: String?
+    private var visibility: AtlasVisibility?
+    private var opacityByID: [String: Float] = [:]
     private lazy var referenceVertices: [SIMD3<Float>] = {
         // Both the atlas and procedural preview use static geometry. Cache the
         // entire uncut shape in root space, independent of visibility and zoom.
@@ -104,10 +104,22 @@ final class AtlasScene {
         }
         canClip = ClipMaterialController.applyClipMaterials(to: root, manifest: manifest, uniform: clip.shaderUniform)
         displayedClip = canClip ? clip : ClipPlaneState()
+        for record in manifest?.structures ?? [] where nodes[record.entityName] != nil {
+            opacityByID[record.id] = 1
+        }
     }
 
     func pick(origin: SIMD3<Float>, direction: SIMD3<Float>) -> AtlasStructureRecord? {
-        picker?.pick(origin: origin, direction: direction, clip: displayedClip, opacity: layers.opacity)
+        picker?.pick(origin: origin, direction: direction, clip: displayedClip, opacityByID: opacityByID)
+    }
+
+    func surfaceEvidence(origin: SIMD3<Float>, direction: SIMD3<Float>) -> AtlasPicker.SurfaceEvidence? {
+        picker?.surfaceEvidence(origin: origin, direction: direction, clip: displayedClip, opacityByID: opacityByID)
+    }
+
+    /// Opacity before the shader clips individual fragments.
+    func effectiveOpacity(for record: AtlasStructureRecord) -> Float {
+        opacityByID[record.id] ?? 0
     }
 
     func canIsolate(_ record: AtlasStructureRecord, camera: BrainCameraState) -> Bool {
@@ -116,12 +128,13 @@ final class AtlasScene {
     }
 
     func update(camera: BrainCameraState, clip: ClipPlaneState, layers: AtlasLayers,
-                selected: AtlasStructureRecord? = nil, isolated: Bool = false, viewport: CGSize = .zero) {
+                selected: AtlasStructureRecord? = nil, isolated: Bool = false, viewport: CGSize = .zero,
+                surroundings: Float? = nil) {
         if highlight?.id != selected?.id {
             setHighlight(selected?.id)
         }
 
-        let framing = isolated ? highlight.flatMap { fit($0.node, camera: camera) } : nil
+        let framing = isolated && surroundings == nil ? highlight.flatMap { fit($0.node, camera: camera) } : nil
         root.orientation = camera.rotation
         root.scale = .init(repeating: framing?.scale ?? camera.effectiveScale)
         root.position = framing?.translation ?? .zero
@@ -133,15 +146,26 @@ final class AtlasScene {
 
         guard let manifest else { return }
         // A surface-only atlas ignores the bulk hide shortcut, but still supports
-        // explicit per-tier edits. Isolation makes only the fitted node solid.
-        let only = framing == nil ? nil : highlight?.id
+        // explicit per-tier edits.
         let ignoreToggle = layers.hiddenByExteriorToggle && !manifest.hasInterior
-        let effective = only != nil || ignoreToggle ? AtlasLayers() : layers
-        if isolatedID != only || self.layers != effective {
-            effective.apply(to: nodes, manifest: manifest, only: only,
-                            previous: isolatedID == only ? self.layers : nil)
-            isolatedID = only
-            self.layers = effective
+        let next = AtlasVisibility(
+            layers: ignoreToggle ? AtlasLayers() : layers,
+            selectedID: highlight?.id,
+            surroundings: surroundings.map { min(1, max(0, $0)) },
+            isolatedID: framing == nil ? nil : highlight?.id
+        )
+        guard visibility != next else { return }
+        visibility = next
+        for record in manifest.structures {
+            let alpha = next.opacity(for: record)
+            guard opacityByID[record.id] != alpha, let node = nodes[record.entityName] else { continue }
+            opacityByID[record.id] = alpha
+            node.isEnabled = alpha > 0
+            if alpha > 0 && alpha < 1 {
+                node.components.set(OpacityComponent(opacity: alpha))
+            } else {
+                node.components.remove(OpacityComponent.self)
+            }
         }
     }
 

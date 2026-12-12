@@ -57,10 +57,9 @@ struct LayerPanel: View {
 
 struct StructureInspector: View {
     let record: AtlasStructureRecord
-    @Binding var isolated: Bool
+    @Binding var surroundings: Float
     let close: () -> Void
     let datasetName: String
-    let canIsolate: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -82,24 +81,41 @@ struct StructureInspector: View {
             }
             Text("\(record.layerName) · \(record.side)")
                 .font(.subheadline)
+            surroundingsControl
             centroid
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.secondary)
-            PanelRow {
-                Text("\(datasetName) · \(record.license)")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } trailing: {
-                Button(isolated ? "Show context" : "Isolate", systemImage: "scope") {
-                    isolated.toggle()
-                }
-                .font(.subheadline.weight(.semibold))
-                .buttonStyle(.bordered)
-                .controlSize(.large)
-                .disabled(!isolated && !canIsolate)
-            }
+            Text("\(datasetName) · \(record.license)")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
         .padding(16)
+    }
+
+    private var surroundingsControl: some View {
+        let percentage = surroundings.formatted(.percent.precision(.fractionLength(0)))
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Surroundings · \(percentage)")
+                .font(.subheadline.weight(.medium))
+                .monospacedDigit()
+                .accessibilityHidden(true)
+            HStack(spacing: 12) {
+                Slider(value: $surroundings, in: 0...1)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("Surroundings")
+                    .accessibilityValue(percentage)
+                    .accessibilityHint("Adjusts the opacity of other visible structures.")
+                Button {
+                    surroundings = 1
+                } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Restore surroundings to 100%")
+                .disabled(surroundings == 1)
+            }
+        }
     }
 
     @ViewBuilder
