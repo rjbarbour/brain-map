@@ -57,11 +57,34 @@ final class AtlasPickerTests: XCTestCase {
 
     @MainActor
     func testTransformedNestedMeshesRespectVisibilityAndCuts() async throws {
-        let manifest = try fixture()
+        let manifest = try AtlasManifest.decode(from: Data("""
+        {
+          "schemaVersion":"1.0.0",
+          "dataset":{"name":"Test","doi":"test","license":"CC0-1.0","archiveSha256":"fixture"},
+          "boundsMniMm":{"min":[-50,-50,-50],"max":[50,50,50]},
+          "totalTriangles":24,
+          "structures":[
+            {"id":"Shell","entityName":"Shell","displayName":"Shell","tier":"cortex",
+             "hemisphere":"left","triangleCount":12,"colorHex":"#FFFFFF","license":"CC0-1.0"},
+            {"id":"Inner","entityName":"Inner","displayName":"Inner","tier":"deep_forebrain",
+             "hemisphere":"left","triangleCount":12,"colorHex":"#FFFFFF","license":"CC0-1.0"}
+          ]
+        }
+        """.utf8))
+        checkNestedMeshes(manifest: manifest, shellID: "Shell", innerID: "Inner")
+    }
+
+    @MainActor
+    func testFixtureDistinguishesRecordIDsFromEntityNames() async throws {
+        checkNestedMeshes(manifest: try fixture(), shellID: "outer", innerID: "hip-L")
+    }
+
+    @MainActor
+    private func checkNestedMeshes(manifest: AtlasManifest, shellID: String, innerID: String) {
         let root = Entity()
         var nodes: [String: Entity] = [:]
         for record in manifest.structures {
-            let model = ModelEntity(mesh: .generateBox(size: record.id == "outer" ? 0.08 : 0.04))
+            let model = ModelEntity(mesh: .generateBox(size: record.entityName == "Shell" ? 0.08 : 0.04))
             model.name = record.entityName
             root.addChild(model)
             nodes[record.entityName] = model
@@ -78,18 +101,18 @@ final class AtlasPickerTests: XCTestCase {
                 picker.pick(origin: origin, direction: direction, clip: clip, opacity: opacity)?.id
             }
 
-            XCTAssertEqual(pick(), "outer")
-            XCTAssertEqual(pick(["cortex": 0.2]), "hip-L")
-            XCTAssertEqual(pick(["cortex": 0]), "hip-L")
-            XCTAssertEqual(pick(["cortex": 0.2, "deep_forebrain": 0]), "outer")
-            XCTAssertEqual(pick(["cortex": 0.2, "deep_forebrain": 0.6]), "outer")
+            XCTAssertEqual(pick(), shellID)
+            XCTAssertEqual(pick(["cortex": 0.2]), innerID)
+            XCTAssertEqual(pick(["cortex": 0]), innerID)
+            XCTAssertEqual(pick(["cortex": 0.2, "deep_forebrain": 0]), shellID)
+            XCTAssertEqual(pick(["cortex": 0.2, "deep_forebrain": 0.6]), shellID)
             XCTAssertNil(pick(["cortex": 0, "deep_forebrain": 0]))
             clip.coronal = ClipAxisState(isEnabled: true, positionMm: 0)
-            XCTAssertEqual(pick(), "hip-L") // Both front faces clipped, nearest back face wins.
+            XCTAssertEqual(pick(), innerID) // Both front faces clipped, nearest back face wins.
             clip.axial = ClipAxisState(isEnabled: true, positionMm: -10)
             XCTAssertNil(pick())
             clip.axial.flipDirection = true
-            XCTAssertEqual(pick(), "hip-L")
+            XCTAssertEqual(pick(), innerID)
 
             root.isEnabled = false
             XCTAssertNil(pick())
