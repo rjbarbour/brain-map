@@ -1,0 +1,264 @@
+[
+  {
+    "name": "legacy",
+    "accepted": true,
+    "reason": "The 1.0.0 inspection fixture omits hierarchy and centroids.",
+    "input": {
+      "schemaVersion": "1.0.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 24,
+      "structures": [
+        {
+          "id": "outer",
+          "entityName": "Shell",
+          "displayName": "Shell",
+          "tier": "cortex",
+          "hemisphere": "left",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0"
+        },
+        {
+          "id": "hip-L",
+          "entityName": "LeftHippocampus",
+          "displayName": "Left Hippocampal formation",
+          "tier": "deep_forebrain",
+          "hemisphere": "left",
+          "triangleCount": 12,
+          "colorHex": "#6EBC93",
+          "license": "CC0-1.0"
+        }
+      ]
+    }
+  },
+  {
+    "name": "grouped_bilateral",
+    "accepted": true,
+    "reason": "Two distinct record IDs share one parent. The child group precedes its parent.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 24,
+      "structures": [
+        {
+          "id": "hip-L",
+          "entityName": "LeftHippocampus",
+          "displayName": "Left Hippocampal formation",
+          "tier": "deep_forebrain",
+          "hemisphere": "left",
+          "triangleCount": 12,
+          "colorHex": "#6EBC93",
+          "license": "CC0-1.0",
+          "centroidMniMm": [-10, -8, -18],
+          "sourceLabelIds": [9001],
+          "anatomy": { "parentId": "pair" }
+        },
+        {
+          "id": "hip-R",
+          "entityName": "RightHippocampus",
+          "displayName": "Right Hippocampal formation",
+          "tier": "deep_forebrain",
+          "hemisphere": "right",
+          "triangleCount": 12,
+          "colorHex": "#6EBC93",
+          "license": "CC0-1.0",
+          "centroidMniMm": [10, -8, -18],
+          "sourceLabelIds": [9001],
+          "anatomy": { "parentId": "pair" }
+        }
+      ],
+      "anatomicalGroups": [
+        {
+          "id": "pair",
+          "displayName": "Example pair",
+          "parentId": "catalogue"
+        },
+        {
+          "id": "catalogue",
+          "displayName": "Example catalogue"
+        }
+      ]
+    }
+  },
+  {
+    "name": "midline",
+    "accepted": true,
+    "reason": "A single midline record can declare a kind without a parent or nerve list.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 12,
+      "structures": [
+        {
+          "id": "SampleA",
+          "entityName": "SampleA",
+          "displayName": "Fictional sample A",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, 2, 3],
+          "sourceLabelIds": [9002],
+          "anatomy": { "kind": "nucleus" }
+        }
+      ]
+    }
+  },
+  {
+    "name": "unknown",
+    "accepted": true,
+    "reason": "Unknown relationships are omitted even when a tier suggests a kind.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 12,
+      "structures": [
+        {
+          "id": "SampleA",
+          "entityName": "SampleA",
+          "displayName": "Fictional sample A",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, 2, 3],
+          "sourceLabelIds": [9002]
+        }
+      ]
+    }
+  },
+  {
+    "name": "shared_cn",
+    "accepted": true,
+    "reason": "Two fictional records can share nerve numbers. Each list is strictly increasing.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 24,
+      "structures": [
+        {
+          "id": "SampleA",
+          "entityName": "SampleA",
+          "displayName": "Fictional sample A",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, 2, 3],
+          "sourceLabelIds": [9002],
+          "anatomy": { "cranialNerves": [9, 10] }
+        },
+        {
+          "id": "SampleB",
+          "entityName": "SampleB",
+          "displayName": "Fictional sample B",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, -2, 3],
+          "sourceLabelIds": [9003],
+          "anatomy": { "cranialNerves": [7, 9, 10] }
+        }
+      ]
+    }
+  },
+  {
+    "name": "missing_parent",
+    "accepted": false,
+    "reason": "A record ID cannot serve as a group parent.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 12,
+      "structures": [
+        {
+          "id": "SampleA",
+          "entityName": "SampleA",
+          "displayName": "Fictional sample A",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, 2, 3],
+          "sourceLabelIds": [9002],
+          "anatomy": { "parentId": "SampleA" }
+        }
+      ]
+    }
+  },
+  {
+    "name": "cycle",
+    "accepted": false,
+    "reason": "A cycle is invalid even if no record references either group.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 12,
+      "structures": [
+        {
+          "id": "SampleA",
+          "entityName": "SampleA",
+          "displayName": "Fictional sample A",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, 2, 3],
+          "sourceLabelIds": [9002]
+        }
+      ],
+      "anatomicalGroups": [
+        {
+          "id": "a",
+          "displayName": "First",
+          "parentId": "b"
+        },
+        {
+          "id": "b",
+          "displayName": "Second",
+          "parentId": "a"
+        }
+      ]
+    }
+  },
+  {
+    "name": "boolean_cn",
+    "accepted": false,
+    "reason": "A JSON boolean is not a nerve number.",
+    "input": {
+      "schemaVersion": "1.1.0",
+      "dataset": { "name": "Fixture", "doi": "test", "license": "CC0-1.0", "archiveSha256": "fixture" },
+      "boundsMniMm": { "min": [-50, -50, -50], "max": [50, 50, 50] },
+      "totalTriangles": 12,
+      "structures": [
+        {
+          "id": "SampleA",
+          "entityName": "SampleA",
+          "displayName": "Fictional sample A",
+          "tier": "brainstem_nucleus",
+          "hemisphere": "midline",
+          "triangleCount": 12,
+          "colorHex": "#DDDDDD",
+          "license": "CC0-1.0",
+          "centroidMniMm": [0, 2, 3],
+          "sourceLabelIds": [9002],
+          "anatomy": { "cranialNerves": [true] }
+        }
+      ]
+    }
+  }
+]
