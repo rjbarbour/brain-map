@@ -70,5 +70,5 @@ python3 -c 'import plistlib; plistlib.load(open("ios/BrainMap/PrivacyInfo.xcpriv
 ## Stage 5: Review, Merge & DoD Closeout
 
 1. **Separate evidence claims:** Never mark an issue Done before the PR is merged into `main` and all required post-merge or TestFlight checks are verified (see [`.agents/skills/ios-build-release/SKILL.md`](../ios-build-release/SKILL.md) for TestFlight release steps).
-2. **Separate integration from cleanup:** Merge the PR only when authorised (e.g., review passed / Rob approves). Report exact git state (`pushed`, `PR open`, `merged`, or `fully synchronised`).
+2. **Merge-when-green (POC standing rule):** Because `brain-map` is a personal POC/exploration app prioritising velocity, agents may squash-merge their PR cleanly into `main` once all required Linux VM checks and `ios-ci.yml` Tier 1/2 checks pass (no manual PR approval wait required unless a circuit-breaker stop rule triggers). Report exact git state (`pushed`, `PR open`, `merged`, or `fully synchronised`).
 3. **Closeout:** Confirm DoD (`DD-01..DD-05`), record residual risks or follow-up issues in the PR/issue comment, and verify the issue closes cleanly on merge (or stays `status:review` if awaiting Rob's manual TestFlight visual approval).
