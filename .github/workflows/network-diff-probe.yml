@@ -37,8 +37,8 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # The only four pins changed for subsequent candidates.
-          issue, pr = 0, 0
-          head = ""
+          issue, pr = 152, 161
+          head = "5fd4d8710884333b295f2b6ec98e6ea7262da1c4"
           base = "f3999a1d665949943a88d526c4b5c02010e4eb89"
 
           control = ".github/workflows/network-diff-probe.yml"
