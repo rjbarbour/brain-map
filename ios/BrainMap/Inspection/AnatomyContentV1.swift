@@ -88,7 +88,7 @@ enum AnatomyContentV1 {
             id: "S",
             preferredName: "Suprachiasmatic nucleus",
             aliases: ["SCN"],
-            sourceIDs: [160],
+            sourceIDs: [196], // Temporary #111 negative control
             leftRecordID: nil,
             rightRecordID: nil,
             parentID: "H",
