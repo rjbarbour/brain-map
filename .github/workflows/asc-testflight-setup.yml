@@ -10,6 +10,11 @@ name: ASC TestFlight Setup
 
 on:
   workflow_dispatch:
+    inputs:
+      delete_workflow_name:
+        description: "Optional exact Xcode Cloud workflow name to delete (e.g. Default)"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -49,6 +54,7 @@ jobs:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           BUNDLE_ID: ai.digitalmercenaries.brain-map
           INTERNAL_GROUP_NAME: Internal
+          DELETE_WORKFLOW_NAME: ${{ inputs.delete_workflow_name }}
         run: |
           python3 - <<'PY'
           import os
@@ -274,6 +280,13 @@ jobs:
               prod_id = ci_prod["id"]
               print(f"Xcode Cloud product: {ci_prod.get('attributes', {}).get('name')} (id={prod_id})")
               workflows = api("GET", f"/ciProducts/{prod_id}/workflows").get("data", [])
+              delete_name = os.environ.get("DELETE_WORKFLOW_NAME", "").strip()
+              if delete_name:
+                  for wf in workflows:
+                      if wf.get("attributes", {}).get("name") == delete_name:
+                          api("DELETE", f"/ciWorkflows/{wf['id']}", ok=(200, 204))
+                          print(f"Deleted Xcode Cloud workflow: '{delete_name}' (id={wf['id']})")
+                  workflows = api("GET", f"/ciProducts/{prod_id}/workflows").get("data", [])
               print(f"Xcode Cloud workflows ({len(workflows)}):")
               for wf in workflows:
                   wa = wf.get("attributes", {})
