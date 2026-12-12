@@ -1,4 +1,5 @@
 import Foundation
+import RealityKit
 import XCTest
 @testable import BrainMap
 
@@ -52,6 +53,41 @@ final class AtlasInfoTests: XCTestCase {
         XCTAssertFalse(description.contains("10.5522/04/24243835"))
         XCTAssertFalse(description.contains("cc0"))
         assertVersionAndWarning(content)
+    }
+
+    // Supply the header's production decision when wiring these sequences into XCTest.
+    private typealias Availability = @MainActor (AtlasScene?) -> (about: Bool, search: Bool)
+
+    @MainActor
+    private func assertHeaderResolvesToAtlas(using availability: Availability) throws {
+        var inspection = InspectionState()
+        var scene: AtlasScene? = nil
+        let loading = availability(scene)
+        XCTAssertFalse(loading.about)
+        XCTAssertFalse(loading.search)
+
+        let manifest = try makeManifest(doi: "10.1234/stub.42")
+        scene = inspection.load(.loaded(root: Entity(), manifest: manifest))
+        XCTAssertEqual(scene?.manifest?.dataset.doi, "10.1234/stub.42")
+        let resolved = availability(scene)
+        XCTAssertTrue(resolved.about)
+        XCTAssertTrue(resolved.search)
+    }
+
+    @MainActor
+    private func assertHeaderResolvesToPreview(using availability: Availability) throws {
+        var inspection = InspectionState()
+        var scene: AtlasScene? = nil
+        let loading = availability(scene)
+        XCTAssertFalse(loading.about)
+        XCTAssertFalse(loading.search)
+
+        scene = inspection.load(.fallbackProcedural(root: Entity(), reason: "Test"))
+        let preview = try XCTUnwrap(scene)
+        XCTAssertNil(preview.manifest)
+        let resolved = availability(preview)
+        XCTAssertTrue(resolved.about)
+        XCTAssertFalse(resolved.search)
     }
 
     private func assertVersionAndWarning(_ content: AtlasInfoContent, file: StaticString = #filePath, line: UInt = #line) {
