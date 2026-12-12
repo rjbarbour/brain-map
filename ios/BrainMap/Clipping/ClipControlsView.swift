@@ -8,8 +8,25 @@ enum ClipAxis: String {
     var title: String {
         switch self {
         case .sagittal: "\(rawValue) (L–R)"
-        case .coronal: "\(rawValue) (F–B)"
-        case .axial: "\(rawValue) (T–B)"
+        case .coronal: "\(rawValue) (P–A)"
+        case .axial: "\(rawValue) (I–S)"
+        }
+    }
+
+    var increasingDirection: String {
+        switch self {
+        case .sagittal: "Left to right"
+        case .coronal: "Posterior to anterior"
+        case .axial: "Inferior to superior"
+        }
+    }
+
+    func retainedSide(for state: ClipAxisState) -> String {
+        guard state.isEnabled else { return "Off" }
+        switch self {
+        case .sagittal: return state.flipDirection ? "Keeps right of plane" : "Keeps left of plane"
+        case .coronal: return state.flipDirection ? "Keeps front of plane" : "Keeps back of plane"
+        case .axial: return state.flipDirection ? "Keeps top of plane" : "Keeps bottom of plane"
         }
     }
 
@@ -80,6 +97,7 @@ struct ClipControlsView: View {
         range: ClosedRange<Float>
     ) -> some View {
         let title = plane.title
+        let retainedSide = plane.retainedSide(for: axis.wrappedValue)
         let position = ClipPositionText(positionMm: axis.wrappedValue.positionMm)
         return VStack(spacing: 4) {
             HStack(spacing: 8) {
@@ -89,6 +107,7 @@ struct ClipControlsView: View {
                 }
                 .toggleStyle(.switch)
                 .controlSize(.mini)
+                .accessibilityLabel("\(plane.rawValue), \(plane.increasingDirection)")
 
                 Spacer()
 
@@ -107,7 +126,13 @@ struct ClipControlsView: View {
                 .controlSize(.mini)
                 .disabled(!axis.wrappedValue.isEnabled)
                 .accessibilityLabel("Flip \(title) cut side")
+                .accessibilityValue(retainedSide)
             }
+
+            Text("\(plane.increasingDirection) · \(retainedSide)")
+                .font(.caption)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityHidden(true)
 
             Slider(
                 value: Binding(
