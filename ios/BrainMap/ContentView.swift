@@ -5,7 +5,7 @@ import simd
 
 enum BrainMapScene {
     static let headerTitle = "Brain Map"
-    static let versionLabel = "v0.2.0"
+    static let versionLabel = "v0.2.1"
 
     @MainActor
     static func makeBrainEntity() -> Entity {
@@ -211,7 +211,6 @@ struct ContentView: View {
     @State private var dragPitch: Float = 0
     @State private var scale: Float = 1.0
     @State private var magnifyScale: Float = 1.0
-    @State private var brainRoot: Entity?
 
     private var currentRotation: simd_quatf {
         let totalYaw = yaw + dragYaw
@@ -222,51 +221,60 @@ struct ContentView: View {
     }
 
     private var currentScale: Float {
-        min(max(scale * magnifyScale, 0.6), 2.2)
+        min(max(scale * magnifyScale, 0.5), 2.5)
     }
 
     var body: some View {
+        let targetRotation = currentRotation
+        let targetScale = currentScale
+
         ZStack(alignment: .top) {
             RealityView { content in
                 content.camera = .virtual
                 let brain = BrainMapScene.makeBrainEntity()
                 brain.position = SIMD3<Float>(0, 0, -0.42)
-                brain.transform.rotation = currentRotation
-                brain.scale = SIMD3<Float>(repeating: currentScale)
+                brain.transform.rotation = targetRotation
+                brain.scale = SIMD3<Float>(repeating: targetScale)
                 content.add(brain)
                 content.add(BrainMapScene.makeLightingRig())
-                brainRoot = brain
-            } update: { _ in
-                brainRoot?.transform.rotation = currentRotation
-                brainRoot?.scale = SIMD3<Float>(repeating: currentScale)
+            } update: { content in
+                if let brain = content.entities.first(where: { $0.name == "BrainRoot" }) {
+                    brain.transform.rotation = targetRotation
+                    brain.scale = SIMD3<Float>(repeating: targetScale)
+                }
             }
             .ignoresSafeArea()
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        dragYaw = Float(value.translation.width) * 0.01
-                        dragPitch = Float(value.translation.height) * 0.01
-                    }
-                    .onEnded { _ in
-                        yaw += dragYaw
-                        pitch = min(max(pitch + dragPitch, -1.35), 1.35)
-                        dragYaw = 0
-                        dragPitch = 0
-                    }
-            )
-            .simultaneousGesture(
-                MagnifyGesture()
-                    .onChanged { value in
-                        magnifyScale = Float(value.magnification)
-                    }
-                    .onEnded { _ in
-                        scale = currentScale
-                        magnifyScale = 1.0
-                    }
-            )
-            .onTapGesture(count: 2) {
-                resetView()
-            }
+
+            // Dedicated transparent gesture layer above RealityView so touches are never swallowed
+            Color.clear
+                .contentShape(Rectangle())
+                .ignoresSafeArea()
+                .gesture(
+                    DragGesture(minimumDistance: 2)
+                        .onChanged { value in
+                            dragYaw = Float(value.translation.width) * 0.012
+                            dragPitch = Float(value.translation.height) * 0.012
+                        }
+                        .onEnded { _ in
+                            yaw += dragYaw
+                            pitch = min(max(pitch + dragPitch, -1.35), 1.35)
+                            dragYaw = 0
+                            dragPitch = 0
+                        }
+                )
+                .simultaneousGesture(
+                    MagnifyGesture()
+                        .onChanged { value in
+                            magnifyScale = Float(value.magnification)
+                        }
+                        .onEnded { _ in
+                            scale = currentScale
+                            magnifyScale = 1.0
+                        }
+                )
+                .onTapGesture(count: 2) {
+                    resetView()
+                }
 
             VStack(spacing: 4) {
                 HStack(spacing: 8) {
@@ -277,8 +285,14 @@ struct ContentView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                         .background(.ultraThinMaterial, in: Capsule())
+                    Button("Reset") {
+                        resetView()
+                    }
+                    .font(.caption.weight(.medium))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
                 }
-                Text("Drag to spin • Pinch to zoom • Double-tap to reset")
+                Text(String(format: "Drag to spin • Pinch to zoom (%.1f×) • Double-tap to reset", targetScale))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
