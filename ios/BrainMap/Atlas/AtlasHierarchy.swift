@@ -74,9 +74,13 @@ struct AtlasHierarchy: Equatable, Sendable {
         guard let values = raw as? [Any] else { throw ValidationError(field: "anatomicalGroups") }
         var groups: [Group] = []
         var indices: [String: Int] = [:]
+        let groupFields: Set<String> = ["id", "displayName", "parentId"]
         for (index, value) in values.enumerated() {
             let field = "anatomicalGroups[\(index)]"
             guard let object = value as? Object else { throw ValidationError(field: field) }
+            if let unexpected = object.keys.filter({ !groupFields.contains($0) }).min() {
+                throw ValidationError(field: "\(field).\(unexpected)")
+            }
             let id = try nonblank(object["id"], field: "\(field).id")
             guard indices[id] == nil, !structureIDs.contains(id) else {
                 throw ValidationError(field: "\(field).id")
@@ -111,7 +115,10 @@ struct AtlasHierarchy: Equatable, Sendable {
         }
         var nerves: [Int] = []
         for (index, value) in values.enumerated() {
+            // Check the JSON number's storage before bridging to Int, which can
+            // otherwise accept booleans and integral floating-point values.
             guard let number = value as? NSNumber,
+                  ["s", "i", "l", "q", "S", "I", "L", "Q"].contains(String(cString: number.objCType)),
                   let nerve = Int(exactly: number), (1...12).contains(nerve),
                   nerve > (nerves.last ?? 0) else {
                 throw ValidationError(field: "\(field)[\(index)]")
