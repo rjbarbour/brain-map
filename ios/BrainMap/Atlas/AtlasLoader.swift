@@ -40,6 +40,40 @@ enum AtlasLoader {
         return bundle.url(forResource: name, withExtension: ext, subdirectory: stagedSubdirectory)
     }
 
+    /// Inspect each directory before its children so a link cannot redirect the lookup.
+    static func resolveResourcePair(in root: URL) -> (usdz: URL, manifest: URL)? {
+        guard root.isFileURL else { return nil }
+        let staged = root.appendingPathComponent(stagedSubdirectory, isDirectory: true)
+        var pair: (usdz: URL, manifest: URL)?
+        do {
+            for directory in [root, staged] {
+                guard let type = try itemType(at: directory) else { continue }
+                guard type == .typeDirectory else { return nil }
+
+                let usdz = directory.appendingPathComponent("\(usdzResourceName).usdz", isDirectory: false)
+                let manifest = directory.appendingPathComponent("\(manifestResourceName).json", isDirectory: false)
+                let usdzType = try itemType(at: usdz)
+                let manifestType = try itemType(at: manifest)
+                if usdzType == nil && manifestType == nil { continue }
+                guard pair == nil, usdzType == .typeRegular, manifestType == .typeRegular else { return nil }
+                pair = (usdz, manifest)
+            }
+            return pair
+        } catch {
+            return nil
+        }
+    }
+
+    /// Read the entry itself, including dangling links. Only absence counts as an empty slot.
+    private static func itemType(at url: URL) throws -> FileAttributeType? {
+        do {
+            let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+            return attributes[.type] as? FileAttributeType ?? .typeUnknown
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return nil
+        }
+    }
+
     @MainActor
     static func load(from bundle: Bundle = .main) async -> AtlasLoadResult {
         guard let usdzURL = locateResource(named: usdzResourceName, withExtension: "usdz", in: bundle),
