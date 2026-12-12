@@ -168,27 +168,29 @@ jobs:
           # 5. Enroll eligible App Store Connect team users not yet in the internal group
           eligible_roles = {"ADMIN", "ACCOUNT_HOLDER", "APP_MANAGER", "DEVELOPER", "MARKETING"}
           users = api("GET", "/users", params={"limit": 50}).get("data", [])
+          print(f"Total ASC team users: {len(users)}")
           added = 0
           for u in users:
               u_attrs = u.get("attributes", {})
               roles = set(u_attrs.get("roles", []))
               email = (u_attrs.get("username") or "").strip()
+              all_apps = u_attrs.get("allAppsVisible")
               if not email or not (roles & eligible_roles):
                   continue
               if email.lower() in existing_emails:
+                  print(f"  User (roles={sorted(roles)}, allAppsVisible={all_apps}) already in internal group.")
                   continue
 
-              # Check if a betaTester record already exists for this email
               found = api("GET", "/betaTesters", params={"filter[email]": email}).get("data", [])
-              if found:
-                  tester_id = found[0]["id"]
-                  api(
-                      "POST",
-                      f"/betaGroups/{group_id}/relationships/betaTesters",
-                      payload={"data": [{"type": "betaTesters", "id": tester_id}]},
-                      ok=(200, 201, 204),
-                  )
-              else:
+              found_summary = [
+                  f"state={t.get('attributes', {}).get('state')},inviteType={t.get('attributes', {}).get('inviteType')}"
+                  for t in found
+              ]
+              print(f"  User (roles={sorted(roles)}, allAppsVisible={all_apps}): matching betaTesters={found_summary}")
+
+              enrolled = False
+              # Try POST /betaTesters with betaGroups relationship first (works for enrolling a user into a new app's internal group)
+              try:
                   api(
                       "POST",
                       "/betaTesters",
@@ -207,9 +209,34 @@ jobs:
                       },
                       ok=(200, 201),
                   )
-              added += 1
-              print(f"Enrolled team user (roles={sorted(roles)}) into internal group.")
+                  enrolled = True
+                  print("    Enrolled via POST /betaTesters.")
+              except RuntimeError as exc:
+                  print(f"    POST /betaTesters note: {exc}")
+
+              if not enrolled and found:
+                  for t in found:
+                      try:
+                          api(
+                              "POST",
+                              f"/betaGroups/{group_id}/relationships/betaTesters",
+                              payload={"data": [{"type": "betaTesters", "id": t["id"]}]},
+                              ok=(200, 201, 204),
+                          )
+                          enrolled = True
+                          print("    Enrolled via POST /betaGroups/.../relationships/betaTesters.")
+                          break
+                      except RuntimeError as exc:
+                          print(f"    Link tester note: {exc}")
+
+              if enrolled:
+                  added += 1
 
           final_testers = api("GET", f"/betaGroups/{group_id}/betaTesters").get("data", [])
-          print(f"Sync complete. Newly enrolled: {added}. Total testers in internal group: {len(final_testers)}.")
+          group_builds = api("GET", f"/betaGroups/{group_id}/builds", params={"limit": 5}).get("data", [])
+          print(
+              f"Sync complete. Newly enrolled: {added}. "
+              f"Total testers in internal group: {len(final_testers)}. "
+              f"Builds in internal group: {[b.get('attributes', {}).get('version') for b in group_builds]}."
+          )
           PY
