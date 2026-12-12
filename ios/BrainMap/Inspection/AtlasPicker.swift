@@ -2,9 +2,16 @@ import RealityKit
 import simd
 
 /// The atlas exports one mesh per named structure with model-space vertices in meters.
-/// Read triangle buffers only on a tap, after rejecting meshes by their bounding box.
+/// Read triangle buffers on demand, after rejecting meshes by their bounding box.
 @MainActor
 final class AtlasPicker {
+    struct SurfaceEvidence {
+        let frontmost: AtlasStructureRecord
+        /// The frontmost world point is origin + t * direction.
+        let t: Float
+        let picked: AtlasStructureRecord
+    }
+
     private let targets: [(Entity, AtlasStructureRecord)]
 
     init(nodes: [String: Entity], manifest: AtlasManifest) {
@@ -19,35 +26,53 @@ final class AtlasPicker {
         origin: SIMD3<Float>, direction: SIMD3<Float>,
         clip: ClipPlaneState, opacity: [String: Float]
     ) -> AtlasStructureRecord? {
+        trace(origin: origin, direction: direction, clip: clip, opacity: opacity,
+              skipGhostsAfterSolid: true)?.picked
+    }
+
+    /// A nearer ghost can cover the solid that a tap would select.
+    func surfaceEvidence(
+        origin: SIMD3<Float>, direction: SIMD3<Float>,
+        clip: ClipPlaneState, opacity: [String: Float]
+    ) -> SurfaceEvidence? {
+        guard let hits = trace(origin: origin, direction: direction, clip: clip, opacity: opacity,
+                               skipGhostsAfterSolid: false) else { return nil }
+        return SurfaceEvidence(frontmost: hits.nearest.record, t: hits.nearest.t, picked: hits.picked)
+    }
+
+    private typealias Hit = (t: Float, record: AtlasStructureRecord)
+
+    private func trace(
+        origin: SIMD3<Float>, direction: SIMD3<Float>,
+        clip: ClipPlaneState, opacity: [String: Float], skipGhostsAfterSolid: Bool
+    ) -> (nearest: Hit, picked: AtlasStructureRecord)? {
         guard origin.x.isFinite, origin.y.isFinite, origin.z.isFinite,
               direction.x.isFinite, direction.y.isFinite, direction.z.isFinite,
               direction != .zero else { return nil }
 
-        typealias Hit = (distance: Float, record: AtlasStructureRecord)
+        var nearest: Hit?
         var solid: Hit?
-        var ghost: Hit?
         let uniform = clip.shaderUniform
         for (entity, record) in targets {
             let alpha = opacity[record.tier] ?? 1
             guard alpha > 0, entity.isEnabledInHierarchy,
                   let mesh = entity.components[ModelComponent.self]?.mesh else { continue }
-            if alpha < 1, solid != nil { continue }
+            if skipGhostsAfterSolid, alpha < 1, solid != nil { continue }
 
             // Transform both endpoints so ray parameters remain comparable after zoom.
             let start = entity.convert(position: origin, from: nil)
             let end = entity.convert(position: origin + direction, from: nil)
             let ray = AtlasRay(origin: start, direction: end - start)
             guard ray.intersects(mesh.bounds) else { continue }
-            let limit = (alpha < 1 ? ghost : solid)?.distance ?? .infinity
-            if let distance = ray.nearestHit(mesh, before: limit, clip: uniform) {
-                if alpha < 1 {
-                    ghost = (distance, record)
-                } else {
-                    solid = (distance, record)
-                }
+            // A ghost can only improve the nearest hit. Solids compete separately for taps.
+            let limit = (alpha < 1 ? nearest : solid)?.t ?? .infinity
+            if let t = ray.nearestHit(mesh, before: limit, clip: uniform) {
+                if alpha >= 1 { solid = (t, record) }
+                if t < (nearest?.t ?? .infinity) { nearest = (t, record) }
             }
         }
-        return (solid ?? ghost)?.record
+        guard let nearest else { return nil }
+        return (nearest, (solid ?? nearest).record)
     }
 }
 
