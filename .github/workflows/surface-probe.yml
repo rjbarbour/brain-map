@@ -1,0 +1,151 @@
+name: Four-part surface probe (issue 86)
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+    branches: [main]
+    paths:
+      - .github/workflows/surface-probe.yml
+      - .github/probes/SurfaceAcceptanceTests.swift
+
+permissions:
+  contents: read
+
+concurrency:
+  group: surface-probe-86-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  surface:
+    if: >-
+      github.repository == 'rjbarbour/brain-map' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'codex/issue-86-surface-probe'
+    runs-on: macos-26
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone 17 Pro Max, iPad Pro 13-inch]
+    defaults:
+      run:
+        shell: bash
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      SOURCE: 29e16a8959a3c52d3ad97fd8520c80a1b52a3abe
+      HARNESS: ${{ github.event.pull_request.head.sha }}
+      DEVICE: ${{ matrix.device }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.SOURCE }}
+          path: source
+          persist-credentials: false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ env.HARNESS }}
+          path: harness
+          persist-credentials: false
+          sparse-checkout: .github/probes
+
+      - name: Verify revisions and stage the original four-part release
+        run: |
+          set -euo pipefail
+          [[ "$(git -C source rev-parse HEAD)" == "$SOURCE" ]]
+          [[ "$(git -C harness rev-parse HEAD)" == "$HARNESS" ]]
+          {
+            echo "### $DEVICE"
+            echo "- App: $SOURCE (0.3.1, atlas-surface-v0.1.0)"
+            echo "- Probe: $HARNESS"
+            echo "- Workflow: $GITHUB_WORKFLOW_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+          xcodebuild -version
+          fixture=SurfaceAcceptanceTests.swift
+          test ! -e "source/ios/BrainMapTests/$fixture"
+          cp "harness/.github/probes/$fixture" source/ios/BrainMapTests/
+          cd source/ios
+          script=ci_scripts/ci_post_clone.sh
+          [[ "$(git ls-files -s "$script" | cut -d' ' -f1)" == 100755 && -x "$script" ]]
+          grep -Fx 'ATLAS_RELEASE_TAG="atlas-surface-v0.1.0"' "$script"
+          grep -Fx 'XCODEGEN_VERSION="2.49.0"' "$script"
+          STAGE_BRAIN_ATLAS=1 bash "$script"
+          scheme=BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme
+          git ls-files --error-unmatch "$scheme"
+          git diff --exit-code HEAD -- "$scheme"
+          shasum -a 256 BrainMap/StagedAtlas/{BrainSurface.usdz,manifest.json}
+
+      - name: Select only the requested Simulator model
+        run: |
+          set -euo pipefail
+          xcrun simctl list devices available -j > "$RUNNER_TEMP/devices.json"
+          python3 -I - "$RUNNER_TEMP/devices.json" <<'PY'
+          import json, os, re, sys
+          choices = []
+          model = os.environ["DEVICE"]
+          for runtime, devices in json.load(open(sys.argv[1]))["devices"].items():
+              match = re.search(r"\.iOS-(26(?:-\d+)*)$", runtime)
+              if not match:
+                  continue
+              version = tuple(map(int, match[1].split("-")))
+              for device in devices:
+                  name = device["name"]
+                  if device["isAvailable"] and (name == model or name.startswith(model + " (")):
+                      choices.append((version, name, device["udid"]))
+          if not choices:
+              sys.exit(f"Requested Simulator unavailable: {model}")
+          version, name, udid = max(choices)
+          row = f"- Selected {name}, iOS {'.'.join(map(str, version))}"
+          print(row)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(row, file=summary)
+          with open(os.environ["GITHUB_ENV"], "a") as env:
+              print(f"UDID={udid}", file=env)
+          PY
+
+      - name: Run the original suite and the six additional in-host tests
+        id: tests
+        working-directory: source/ios
+        run: |
+          set -euo pipefail
+          xcodebuild test -project BrainMap.xcodeproj -scheme BrainMap -configuration Debug \
+            -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO \
+            -derivedDataPath "$RUNNER_TEMP/build" -resultBundlePath "$RUNNER_TEMP/probe.xcresult" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Report every XCTest, including failures, and reject incomplete runs
+        if: always() && steps.tests.outcome != 'skipped'
+        run: |
+          set -euo pipefail
+          xcrun xcresulttool get test-results tests --path "$RUNNER_TEMP/probe.xcresult" > "$RUNNER_TEMP/results.json"
+          python3 -I - "$RUNNER_TEMP/results.json" <<'PY'
+          import json, os, sys
+          expected = {
+              "SurfaceAcceptanceTests": {
+                  "testPinnedFourPartHost", "testMaterialBindingAndUniformUpdates",
+                  "testClipAxesFlipCombinationAndReset", "testFrontAndTopDirections",
+                  "testAnatomicalLeftDirection", "testGestureStateAndCameraReset",
+              },
+              "BrainMapTests": {
+                  "testVersionLabelMatchesRelease", "testBrainEntityContainsCoreParts",
+                  "testCameraPresetsAndClamping", "testDragAndMagnifyCommitSmoothlyFromPreset",
+                  "testAtlasManifestDecodingAndValidation", "testAtlasLoaderFallsBackGracefullyWhenUnstaged",
+                  "testClipPlaneStateUniformPackingClampingAndReset",
+              },
+          }
+          def cases(nodes):
+              for node in nodes:
+                  if node["nodeType"] == "Test Case":
+                      yield node["nodeIdentifier"].removesuffix("()"), node["result"]
+                  yield from cases(node.get("children", []))
+
+          results = list(cases(json.load(open(sys.argv[1]))["testNodes"]))
+          required = [(f"{suite}/{test}", "Passed") for suite in expected for test in expected[suite]]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              for name, verdict in sorted(results):
+                  line = f"- {name}: {verdict}"
+                  print(line)
+                  print(line, file=summary)
+          if sorted(results) != sorted(required):
+              sys.exit("Require one pass for each original and additional test, without skips or retries")
+          PY
