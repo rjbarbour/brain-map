@@ -30,6 +30,74 @@ final class ExteriorLabelSamplingTests: XCTestCase {
     }
 
     @MainActor
+    func testSceneLabelsFollowSameTierFadeSelectionAndDisplayedCuts() async throws {
+        let records = [
+            AtlasStructureRecord(id: "left", entityName: "LeftHemisphere", displayName: "Left cerebral hemisphere",
+                                 tier: "cortex", hemisphere: "left", triangleCount: 12,
+                                 colorHex: "#FFFFFF", centroidMniMm: nil, license: "CC0-1.0"),
+            AtlasStructureRecord(id: "right", entityName: "RightHemisphere", displayName: "Right cerebral hemisphere",
+                                 tier: "cortex", hemisphere: "right", triangleCount: 12,
+                                 colorHex: "#FFFFFF", centroidMniMm: nil, license: "CC0-1.0")
+        ]
+        let manifest = AtlasManifest(
+            schemaVersion: "1.0.0",
+            dataset: AtlasDatasetInfo(name: "Fixture", doi: "fixture", license: "CC0-1.0", archiveSha256: "fixture"),
+            boundsMniMm: .init(min: [-100, -100, -100], max: [100, 100, 100]),
+            totalTriangles: 24, structures: records
+        )
+        let root = Entity()
+        for (index, record) in records.enumerated() {
+            let box = ModelEntity(mesh: .generateBox(size: 0.04), materials: [PhysicallyBasedMaterial()])
+            box.name = record.entityName
+            box.position.x = index == 0 ? 0.05 : -0.05
+            root.addChild(box)
+        }
+        let scene = AtlasScene(result: .loaded(root: root, manifest: manifest), clip: ClipPlaneState())
+        let viewport = CGRect(x: 0, y: 0, width: 340, height: 300)
+        var layers = AtlasLayers()
+        layers.setOpacity(0.5, for: "cortex")
+        var clip = ClipPlaneState()
+
+        func placements(selected: Int, surroundings: Float) -> [String] {
+            let id = records[selected].id
+            scene.update(camera: BrainCameraState(preset: .front), clip: clip, layers: layers,
+                         selected: records[selected], viewport: viewport.size, surroundings: surroundings)
+            let evidence = scene.exteriorLabelSamples(in: viewport) { point in
+                CGPoint(x: 170 + CGFloat(point.x) * 2000, y: 150 - CGFloat(point.y) * 2000)
+            } ray: { point in
+                AtlasRay(origin: [Float((point.x - 170) / 2000), Float((150 - point.y) / 2000), 0.3],
+                         direction: [0, 0, -1])
+            }
+            let candidates = records.map {
+                ExteriorLabelPlacement.Record(id: $0.id, size: CGSize(width: 60, height: 25),
+                                              samples: evidence[$0.id] ?? [])
+            }
+            return ExteriorLabelPlacement.resolve(workspace: viewport, exclusions: [], maximumCount: 4,
+                                                  selectedID: id, enabled: true, manifestPresent: true,
+                                                  records: candidates).map(\.id)
+        }
+
+        XCTAssertEqual(placements(selected: 0, surroundings: 1), ["left", "right"])
+        XCTAssertEqual(placements(selected: 1, surroundings: 0.2), ["right", "left"])
+        XCTAssertEqual(scene.effectiveOpacity(for: records[0]), 0.1, accuracy: 1e-6)
+        XCTAssertEqual(placements(selected: 1, surroundings: 0), ["right"])
+        XCTAssertEqual(placements(selected: 0, surroundings: 0.2), ["left", "right"])
+        XCTAssertEqual(scene.effectiveOpacity(for: records[1]), 0.1, accuracy: 1e-6)
+        clip.coronal = ClipAxisState(isEnabled: true, positionMm: 0)
+        XCTAssertEqual(placements(selected: 0, surroundings: 0), ["left"])
+        if scene.canClip {
+            let back = try XCTUnwrap(scene.surfaceEvidence(origin: [0.053, 0.003, 0.3], direction: [0, 0, -1]))
+            XCTAssertEqual(back.t, 0.32, accuracy: 1e-6)
+        }
+        clip.coronal.positionMm = -25
+        XCTAssertEqual(placements(selected: 0, surroundings: 0), scene.canClip ? [] : ["left"])
+        clip.coronal.flipDirection = true
+        XCTAssertEqual(placements(selected: 0, surroundings: 0), ["left"])
+        clip.reset()
+        XCTAssertEqual(placements(selected: 0, surroundings: 1), ["left", "right"])
+    }
+
+    @MainActor
     func testSameRecordCutInvalidatesFrontPointAndRestoresIt() async throws {
         let scene = Scene()
         scene.core.isEnabled = false

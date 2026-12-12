@@ -10,21 +10,25 @@ enum ExteriorLabelSampling {
 
     typealias Anchor = (point: CGPoint, world: SIMD3<Float>)
 
+    private struct Candidate {
+        let anchor: Anchor
+        let depth: Float
+    }
+
     static func anchors(
-        mesh: MeshResource, clip: SIMD4<Float>, eye: SIMD3<Float>, viewport: CGRect,
+        mesh: MeshResource, clip: SIMD4<Float>, eye: SIMD3<Float>, doubleSided: Bool, viewport: CGRect,
         project: (SIMD3<Float>) -> Anchor?
     ) -> [Anchor] {
-        var candidates: [Anchor] = []
+        var candidates: [Candidate] = []
         var bounds: CGRect = .null
         let modes = Int(clip.w)
         func visit(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>) {
-            // Prefer surfaces facing the camera. The ray confirmation below also
-            // rejects self-occlusion and intervening anatomy.
             let normal = simd_cross(b - a, c - a)
-            guard simd_dot(normal, eye - a) > 0 else { return }
+            guard simd_length_squared(normal) > 0,
+                  doubleSided || simd_dot(normal, eye - a) > 0 else { return }
             func append(_ centre: SIMD3<Float>) {
                 guard let anchor = project(centre), viewport.contains(anchor.point) else { return }
-                candidates.append(anchor)
+                candidates.append(Candidate(anchor: anchor, depth: simd_distance_squared(eye, centre)))
                 bounds = bounds.union(CGRect(origin: anchor.point, size: .zero))
             }
             if modes == 0 {
@@ -57,15 +61,20 @@ enum ExteriorLabelSampling {
         }
         guard !candidates.isEmpty else { return [] }
         let centre = CGPoint(x: bounds.midX, y: bounds.midY)
-        var primary = candidates[0]
-        for candidate in candidates.dropFirst() where distance(candidate.point, centre) < distance(primary.point, centre) {
-            primary = candidate
+        func ranked(around point: CGPoint, farthest: Bool, among choices: [Candidate]) -> Candidate? {
+            choices.min { a, b in
+                let da = distance(a.anchor.point, point), db = distance(b.anchor.point, point)
+                if da == db { return a.depth < b.depth }
+                return farthest ? da > db : da < db
+            }
         }
-        var alternate = primary
-        for candidate in candidates where distance(candidate.point, primary.point) > distance(alternate.point, primary.point) {
-            alternate = candidate
+        guard let primary = ranked(around: centre, farthest: false, among: candidates) else { return [] }
+        let point = primary.anchor.point
+        if let alternate = ranked(around: point, farthest: true, among: candidates),
+           alternate.anchor.point != point {
+            return [primary.anchor, alternate.anchor]
         }
-        return primary.point == alternate.point ? [primary] : [primary, alternate]
+        return [primary.anchor]
     }
 
     /// Intersect a triangle with the same retained half-spaces as the clip shader.
@@ -98,10 +107,11 @@ enum ExteriorLabelSampling {
     }
 
     /// Scene handoff for each record: project the barycentre of each nondegenerate
-    /// camera-facing, retained triangle fragment in front of the camera into workspace points.
+    /// rendered, retained triangle fragment in front of the camera into workspace points.
     /// Among points inside the viewport, choose the one nearest the centre of
     /// their bounding rectangle, then the distinct point farthest from the first
-    /// if available. Break distance ties by mesh, part, triangle and fragment
+    /// if available. Prefer the nearer surface when projected distances tie,
+    /// then break ties by mesh, part, triangle and fragment
     /// order. The rectangle centre itself is never treated as a surface hit.
     /// Call this separately for primary then alternate, preserving that order.
     ///

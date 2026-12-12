@@ -134,7 +134,7 @@ final class AtlasScene {
             let transform = node.transformMatrix(relativeTo: nil)
             let eye = node.convert(position: lens.position(relativeTo: nil), from: nil)
             let anchors = ExteriorLabelSampling.anchors(
-                mesh: mesh, clip: displayedClip.shaderUniform, eye: eye, viewport: viewport
+                mesh: mesh, clip: displayedClip.shaderUniform, eye: eye, doubleSided: canClip, viewport: viewport
             ) { local in
                 let p = transform * SIMD4<Float>(local, 1)
                 let world = SIMD3<Float>(p.x, p.y, p.z)
