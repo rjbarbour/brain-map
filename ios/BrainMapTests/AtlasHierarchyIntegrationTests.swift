@@ -55,7 +55,7 @@ final class AtlasHierarchyIntegrationTests: XCTestCase {
     private func decode(_ data: Data) throws -> (AtlasManifest, [String: [Int]]) {
         let manifest = try AtlasManifest.decode(from: data)
         // The base model does not retain the optional anatomy extension.
-        let hierarchy = try AtlasHierarchy.decode(from: JSONEncoder().encode(manifest))
+        let hierarchy = try AtlasHierarchy.decode(from: data)
         return (manifest, hierarchy.anatomyByStructureID.compactMapValues(\.cranialNerves))
     }
 
