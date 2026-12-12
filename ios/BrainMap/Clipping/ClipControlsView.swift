@@ -1,5 +1,40 @@
 import SwiftUI
 
+enum ClipAxis: String {
+    case sagittal = "Sagittal"
+    case coronal = "Coronal"
+    case axial = "Axial"
+
+    var title: String {
+        switch self {
+        case .sagittal: "\(rawValue) (L–R)"
+        case .coronal: "\(rawValue) (F–B)"
+        case .axial: "\(rawValue) (T–B)"
+        }
+    }
+
+    var accessibilityLabel: String { "\(rawValue) position" }
+}
+
+struct ClipPositionText {
+    let visible: String
+    let spoken: String
+
+    init(positionMm: Float) {
+        let rounded = positionMm.rounded()
+        let magnitude = String(format: "%.0f", rounded.magnitude)
+        let unit = rounded.magnitude == 1 ? "millimetre" : "millimetres"
+        let sign: (symbol: String, word: String)
+        if rounded == 0 {
+            sign = ("", "")
+        } else {
+            sign = rounded < 0 ? ("-", "minus ") : ("+", "plus ")
+        }
+        visible = "\(sign.symbol)\(magnitude) mm"
+        spoken = "\(sign.word)\(magnitude) \(unit)"
+    }
+}
+
 struct ClipControlsView: View {
     @Binding var clipState: ClipPlaneState
 
@@ -19,17 +54,17 @@ struct ClipControlsView: View {
             }
 
             axisRow(
-                title: "Sagittal (L–R)",
+                plane: .sagittal,
                 axis: $clipState.sagittal,
                 range: clipState.sagittalRangeMm
             )
             axisRow(
-                title: "Coronal (F–B)",
+                plane: .coronal,
                 axis: $clipState.coronal,
                 range: clipState.coronalRangeMm
             )
             axisRow(
-                title: "Axial (T–B)",
+                plane: .axial,
                 axis: $clipState.axial,
                 range: clipState.axialRangeMm
             )
@@ -40,11 +75,13 @@ struct ClipControlsView: View {
     }
 
     private func axisRow(
-        title: String,
+        plane: ClipAxis,
         axis: Binding<ClipAxisState>,
         range: ClosedRange<Float>
     ) -> some View {
-        VStack(spacing: 4) {
+        let title = plane.title
+        let position = ClipPositionText(positionMm: axis.wrappedValue.positionMm)
+        return VStack(spacing: 4) {
             HStack(spacing: 8) {
                 Toggle(isOn: axis.isEnabled) {
                     Text(title)
@@ -55,7 +92,7 @@ struct ClipControlsView: View {
 
                 Spacer()
 
-                Text(String(format: "%+.0f mm", axis.wrappedValue.positionMm))
+                Text(position.visible)
                     .font(.caption.monospacedDigit())
                     .foregroundStyle(.secondary)
                     .frame(width: 58, alignment: .trailing)
@@ -80,6 +117,8 @@ struct ClipControlsView: View {
                 in: Double(range.lowerBound)...Double(range.upperBound)
             )
             .disabled(!axis.wrappedValue.isEnabled)
+            .accessibilityLabel(plane.accessibilityLabel)
+            .accessibilityValue(position.spoken)
         }
     }
 }
