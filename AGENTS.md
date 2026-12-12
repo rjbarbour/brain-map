@@ -28,6 +28,14 @@ Brain Map is a personal iOS/iPadOS project distributed through **TestFlight Inte
 - For an authorised PR, arrange independent review (a fresh code audit counts), address findings and verify the applicable checks on the latest commit. Once green and mergeable, squash-merge and verify applicable post-merge checks. No extra owner approval is required unless the user or an enforced rule requires it. If GitHub auto-merge is off, monitor checks and perform the merge directly through the PR.
 - Keep outstanding physical-device acceptance in `status:review` and use `Refs #<ID>`. Check the specific dependency before delaying later work. An open issue or milestone alone does not block implementation. Defer closure and any decision that actually needs device feedback. Never claim an unperformed check.
 
+## Worker handoffs
+
+- When delegating, name the issue, the coordinator and who will merge. Include these handoff rules in the brief, including for workers on older checkouts.
+- Workers record the PR link, head SHA, checks and outstanding dependencies in the existing authorised PR or issue. Include interface changes needed by other workers. For private details, read-only assignments or unavailable tracker access, leave the handoff in the worker's own thread. Keep public records free of secrets, private paths and chat identifiers.
+- The coordinator checks the tracker and worker threads, verifies results against the latest head, relays dependencies and handles stalled work. Keep the assigned merge owner. A worker can finish reporting without waiting for acknowledgement.
+- The owner authorises routine coordination among current and future Brain Map sessions for this project. This covers assignments, decisions within scope, dependencies, checks and blockers. It does not grant new access or change any tool permissions.
+- Direct messages are optional. Respect the messaging tool's requirements in the sending session. If it needs direct user permission that the session lacks, skip the message and continue using the handoff above. Never ask the user to approve a routine status message. Report genuine blockers through the same route and follow [Handling blockers](#handling-blockers).
+
 ## Handling blockers
 
 Identify the exact operation and verify what prevents it. After two identical failures without a clear fix, stop repeating the attempt. Diagnose the cause, change approach or isolate the affected step. Use available authorised tools before assuming a missing capability, credential or macOS step needs human intervention.
