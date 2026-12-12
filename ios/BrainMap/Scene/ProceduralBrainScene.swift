@@ -26,41 +26,34 @@ enum BrainMapScene {
         stemMaterial.roughness = .init(floatLiteral: 0.70)
         stemMaterial.metallic = .init(floatLiteral: 0.0)
 
-        // Left & right cerebral hemispheres with procedural gyri/sulci folds
-        let leftHemisphere = ModelEntity(
-            mesh: makeHemisphereMesh(side: 1),
-            materials: [cortexMaterial]
-        )
-        leftHemisphere.name = "LeftHemisphere"
-        leftHemisphere.position = SIMD3<Float>(0.044, 0.025, 0.0)
-        root.addChild(leftHemisphere)
+        // The clip shader reads model_position(). Keep every model in BrainRoot
+        // coordinates so the same plane cuts all four parts.
+        func addPart(_ name: String, mesh: MeshResource?, material: PhysicallyBasedMaterial) {
+            let part = ModelEntity()
+            part.name = name
+            if let mesh {
+                part.model = ModelComponent(mesh: mesh, materials: [material])
+            } else {
+                // Never substitute a primitive in a different clipping frame.
+                NSLog("Procedural Preview could not generate %@ in BrainRoot coordinates.", name)
+            }
+            root.addChild(part)
+        }
 
-        let rightHemisphere = ModelEntity(
-            mesh: makeHemisphereMesh(side: -1),
-            materials: [cortexMaterial]
-        )
-        rightHemisphere.name = "RightHemisphere"
-        rightHemisphere.position = SIMD3<Float>(-0.044, 0.025, 0.0)
-        root.addChild(rightHemisphere)
-
-        // Cerebellum (posterior inferior, with fine horizontal folia ridges)
-        let cerebellum = ModelEntity(
-            mesh: makeCerebellumMesh(),
-            materials: [cerebellumMaterial]
-        )
-        cerebellum.name = "Cerebellum"
-        cerebellum.position = SIMD3<Float>(0.0, -0.055, -0.068)
-        root.addChild(cerebellum)
+        addPart("LeftHemisphere", mesh: makeHemisphereMesh(side: 1), material: cortexMaterial)
+        addPart("RightHemisphere", mesh: makeHemisphereMesh(side: -1), material: cortexMaterial)
+        addPart("Cerebellum", mesh: makeCerebellumMesh(), material: cerebellumMaterial)
 
         // Brainstem (pons + medulla)
-        let brainstem = ModelEntity(
-            mesh: .generateCylinder(height: 0.095, radius: 0.022),
-            materials: [stemMaterial]
+        addPart(
+            "Brainstem",
+            mesh: primitiveInBrainFrame(
+                .generateCylinder(height: 0.095, radius: 0.022),
+                rotation: simd_quatf(angle: 0.24, axis: SIMD3<Float>(1, 0, 0)),
+                translation: SIMD3<Float>(0.0, -0.085, -0.015)
+            ),
+            material: stemMaterial
         )
-        brainstem.name = "Brainstem"
-        brainstem.position = SIMD3<Float>(0.0, -0.085, -0.015)
-        brainstem.orientation = simd_quatf(angle: 0.24, axis: SIMD3<Float>(1, 0, 0))
-        root.addChild(brainstem)
 
         return root
     }
@@ -84,9 +77,39 @@ enum BrainMapScene {
         return rig
     }
 
-    private static func makeHemisphereMesh(side: Float) -> MeshResource {
+    @MainActor
+    private static func primitiveInBrainFrame(
+        _ primitive: MeshResource,
+        rotation: simd_quatf = simd_quatf(real: 1, imag: .zero),
+        translation: SIMD3<Float>
+    ) -> MeshResource? {
+        // Keep RealityKit's tessellation, including the cylinder's separate cap normals.
+        func rotate(_ buffer: MeshBuffer<SIMD3<Float>>) -> MeshBuffer<SIMD3<Float>> {
+            MeshBuffer(buffer.elements.map { rotation.act($0) })
+        }
+
+        var contents = primitive.contents
+        for var model in contents.models {
+            for var part in model.parts {
+                part.positions = MeshBuffer(part.positions.elements.map { rotation.act($0) + translation })
+                part.normals = part.normals.map(rotate)
+                part.tangents = part.tangents.map(rotate)
+                part.bitangents = part.bitangents.map(rotate)
+                _ = model.parts.update(part)
+            }
+            _ = contents.models.update(model)
+        }
+        return try? MeshResource.generate(from: contents)
+    }
+
+    @MainActor
+    private static func makeHemisphereMesh(side: Float) -> MeshResource? {
         // Deformed UV sphere sculpted into an organic cerebral hemisphere with gyri/sulci
-        makeDeformedSphereMesh(name: side > 0 ? "LeftHemisphereMesh" : "RightHemisphereMesh", stacks: 40, slices: 48) { unit in
+        makeDeformedSphereMesh(
+            name: side > 0 ? "LeftHemisphereMesh" : "RightHemisphereMesh",
+            stacks: 40, slices: 48,
+            translation: SIMD3<Float>(side * 0.044, 0.025, 0.0)
+        ) { unit in
             var p = unit
 
             // Flatten medial face along the longitudinal fissure
@@ -119,8 +142,12 @@ enum BrainMapScene {
         }
     }
 
-    private static func makeCerebellumMesh() -> MeshResource {
-        makeDeformedSphereMesh(name: "CerebellumMesh", stacks: 28, slices: 36) { unit in
+    @MainActor
+    private static func makeCerebellumMesh() -> MeshResource? {
+        makeDeformedSphereMesh(
+            name: "CerebellumMesh", stacks: 28, slices: 36,
+            translation: SIMD3<Float>(0.0, -0.055, -0.068)
+        ) { unit in
             // Two-lobed tucked shape with fine horizontal folia ridges
             let notch = 1.0 - 0.16 * exp(-pow(unit.x * 4.5, 2))
             var scaled = SIMD3<Float>(unit.x * 0.062, unit.y * 0.036 * notch, unit.z * 0.044)
@@ -130,12 +157,14 @@ enum BrainMapScene {
         }
     }
 
+    @MainActor
     private static func makeDeformedSphereMesh(
         name: String,
         stacks: Int,
         slices: Int,
+        translation: SIMD3<Float>,
         deform: (SIMD3<Float>) -> SIMD3<Float>
-    ) -> MeshResource {
+    ) -> MeshResource? {
         var positions: [SIMD3<Float>] = []
         positions.reserveCapacity((stacks + 1) * (slices + 1))
 
@@ -192,13 +221,14 @@ enum BrainMapScene {
         }
 
         var descriptor = MeshDescriptor(name: name)
-        descriptor.positions = MeshBuffer(positions)
+        // Translate only after smoothing to preserve the original face differences.
+        descriptor.positions = MeshBuffer(positions.map { $0 + translation })
         descriptor.normals = MeshBuffer(normals)
         descriptor.primitives = .triangles(indices)
 
         if let mesh = try? MeshResource.generate(from: [descriptor]) {
             return mesh
         }
-        return .generateSphere(radius: 0.08)
+        return primitiveInBrainFrame(.generateSphere(radius: 0.08), translation: translation)
     }
 }

@@ -456,8 +456,10 @@ final class AtlasTests: XCTestCase {
         XCTAssertNil(preview.pick(origin: [0, 0, 0.6], direction: [0, 0, -1]))
         state.select(target, in: preview, reveal: true)
         XCTAssertNil(state.selection)
-        XCTAssertGreaterThan(try XCTUnwrap(preview.root.findEntity(named: "LeftHemisphere")).position.x, 0)
-        XCTAssertLessThan(try XCTUnwrap(preview.root.findEntity(named: "RightHemisphere")).position.x, 0)
+        XCTAssertGreaterThan(try XCTUnwrap(preview.root.findEntity(named: "LeftHemisphere"))
+            .visualBounds(relativeTo: preview.root).min.x, 0)
+        XCTAssertLessThan(try XCTUnwrap(preview.root.findEntity(named: "RightHemisphere"))
+            .visualBounds(relativeTo: preview.root).max.x, 0)
     }
 
     @MainActor
