@@ -17,7 +17,7 @@ Distilled from Notion *Standard: Definition of Done v1.1* and *SOP: Tracked Work
 - **DO-01 (Feature / Bug):** Automated tests (`pytest` and/or `BrainMapTests`) + `ios-ci.yml` Tier 1 (plus Tier 2 `run-ui-tests` when UI/logic tests changed) + TestFlight visual check if user-facing.
 - **DO-02 (Spike / Probe):** Documented learning evidence or decision record answering the spike question; no disguised production release required.
 - **DO-03 (Refactor / Health):** Behaviour preserved, existing tests pass unmodified, and any new boundary/rule is recorded.
-- **DO-04 (Release / CI / Ops):** Workflow run URL, ASC `VALID` / TestFlight evidence, secret-cleanup confirmation, and rollback note.
+- **DO-04 (Release / CI / Ops):** Link the workflow runs and record secret cleanup and rollback where applicable. For Internal delivery, include the [release evidence record](../../ios-build-release/SKILL.md#release-evidence-record). Distinguish a verified assignment from a tester confirming installation.
 - **DO-05 (Docs / Agent Config):** Authority, links, frontmatter/YAML, and hygiene checks pass (Tier 0 — 0 macOS CI minutes).
 
 ## PR Description Template
@@ -26,7 +26,7 @@ Distilled from Notion *Standard: Definition of Done v1.1* and *SOP: Tracked Work
 ## Summary
 - <1–3 concise bullets explaining what changed and why>
 
-Closes #<ID> *(omit `Closes` and use `Refs #<ID>` if Rob's post-merge TestFlight visual approval is still required before closing)*
+Closes #<ID> *(use `Refs #<ID>` instead when post-merge TestFlight verification or device acceptance remains)*
 
 ## Verification
 - **Linux VM:**
