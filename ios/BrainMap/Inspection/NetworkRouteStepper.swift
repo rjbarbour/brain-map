@@ -27,6 +27,6 @@ struct NetworkRouteStepper<Node, Relationship> {
     mutating func retreat() -> (destination: Node, relationship: Relationship)? {
         guard canRetreat else { return nil }
         index -= 1
-        return (current, relationships[0])
+        return (current, relationships[index])
     }
 }
