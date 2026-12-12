@@ -64,8 +64,8 @@ esac
 # Active on Xcode Cloud (CI_XCODE_CLOUD=TRUE) or when STAGE_BRAIN_ATLAS=1.
 # Left disabled on clean PR CI checkouts so ios-ci.yml stays offline and verifies fallback.
 ATLAS_RELEASE_TAG="atlas-surface-v0.1.0"
-ATLAS_USDZ_SHA256=""
-ATLAS_MANIFEST_SHA256=""
+ATLAS_USDZ_SHA256="6eb1cb42ba83ca0ccbc7c4fefe0d9fb209b3cb3904d4f7debc9517fee0b4f934"
+ATLAS_MANIFEST_SHA256="946e40aad4d0a28e66c9c45a24d2fade2b1c0ab49d5bf2f9213f78ad7e60c380"
 ATLAS_BASE_URL="https://github.com/rjbarbour/brain-map/releases/download/${ATLAS_RELEASE_TAG}"
 
 if [ "${CI_XCODE_CLOUD:-}" = "TRUE" ] || [ "${STAGE_BRAIN_ATLAS:-0}" = "1" ]; then
