@@ -37,9 +37,9 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # The only four pins changed for subsequent candidates.
-          issue, pr = 111, 144
-          head = "435645a197bbc9a0902bb2598dee7518cb1ae3ee"
-          base = "14f31d84124837b62d08d8b57f59b8f2635676b9"
+          issue, pr = 95, 166
+          head = "c7c46254d9ace7fb17d6cd5bed2c65e026221ad7"
+          base = "5cd4f559e46d9015ed4324742a8b6b146c88b049"
 
           control = ".github/workflows/swift-diff-probe.yml"
           root = "ios/BrainMap/"
