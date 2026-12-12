@@ -33,11 +33,15 @@ extension AtlasStructureRecord {
             if term == "left" || term == "right" {
                 return hemisphere.lowercased() == term
             }
+            // The mixed brainstem_nucleus tier also contains structures such as PAG.
+            if term == "nucleus" || term == "nuclei" {
+                return displayName.lowercased().contains(#/\b(?:nucleus|nuclei)\b/#)
+            }
             // Preserve individual numerals in labels such as "(NTS, CN VII, IX, X)".
             if cranialNerve && term.allSatisfy({ "ivx".contains($0) }) {
                 return displayName.lowercased().split(whereSeparator: { !$0.isLetter }).contains(term)
             }
-            return index.contains(term)
+            return index.contains(term == "tracts" ? "tract" : term)
         }
     }
 }
