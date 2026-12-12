@@ -88,10 +88,33 @@ jobs:
                   raise RuntimeError(f"{method} {path} failed ({resp.status_code}): {summary}")
               return resp.json() if resp.text else {}
 
+          # 0. Ensure Bundle ID is registered in Apple Developer Portal (idempotent IaC)
+          bundle_ids = api("GET", "/bundleIds", params={"filter[identifier]": bundle_id}).get("data", [])
+          if bundle_ids:
+              print(f"Bundle ID already registered: {bundle_id}")
+          else:
+              print(f"Registering Bundle ID via API: {bundle_id}")
+              api(
+                  "POST",
+                  "/bundleIds",
+                  payload={
+                      "data": {
+                          "type": "bundleIds",
+                          "attributes": {
+                              "identifier": bundle_id,
+                              "name": "Brain Map",
+                              "platform": "IOS",
+                          },
+                      }
+                  },
+                  ok=(200, 201),
+              )
+              print(f"Registered Bundle ID: {bundle_id}")
+
           # 1. Look up the app
           apps = api("GET", "/apps", params={"filter[bundleId]": bundle_id}).get("data", [])
           if not apps:
-              print(f"::error::No App Store Connect app found for bundle ID {bundle_id}.")
+              print(f"::error::No App Store Connect app found for bundle ID {bundle_id}. Create the App record once in App Store Connect (Apple API blocks POST /v1/apps).")
               sys.exit(1)
           app = apps[0]
           app_id = app["id"]

@@ -1,3 +1,10 @@
+# Tier 0 / Tier 1 / opt-in Tier 2 iOS CI for BrainMap (SOP v2.0).
+#
+# - Tier 0 (docs, README, AGENTS.md, static non-iOS changes): path filter skips macOS (0 min).
+# - Tier 1 (default on ios/** PRs and main pushes): pinned XcodeGen 2.49.0, shared scheme
+#   drift check, 100755 script check, and fast unsigned Release compile (~40-55s, no Simulator).
+# - Tier 2 (opt-in via PR label `run-ui-tests` or workflow_dispatch `run_simulator_tests=true`):
+#   runs unit/UI tests on an iOS Simulator and uploads xcresult artifacts.
 name: iOS CI
 
 on:
@@ -7,10 +14,17 @@ on:
       - "ios/**"
       - ".github/workflows/ios-ci.yml"
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
     paths:
       - "ios/**"
       - ".github/workflows/ios-ci.yml"
   workflow_dispatch:
+    inputs:
+      run_simulator_tests:
+        description: "Run iOS Simulator unit/UI tests (Tier 2)"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ios-ci-${{ github.ref }}
@@ -21,7 +35,7 @@ permissions:
 
 jobs:
   build:
-    name: Build Release (iOS, no Simulator)
+    name: Build Release (Tier 1, no Simulator)
     runs-on: macos-26
     timeout-minutes: 20
 
@@ -39,8 +53,6 @@ jobs:
         run: bash ci_scripts/ci_post_clone.sh
 
       - name: Check the committed scheme and post-clone script
-        # Xcode Cloud needs the shared scheme in git and an executable ci_post_clone.sh.
-        # A stale scheme (project.yml changed, scheme not regenerated) fails here.
         run: |
           set -euo pipefail
           scheme=ios/BrainMap.xcodeproj/xcshareddata/xcschemes/BrainMap.xcscheme
@@ -70,3 +82,69 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+  simulator-tests:
+    name: Simulator Tests (Tier 2, opt-in)
+    needs: build
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.run_simulator_tests) ||
+      (github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'run-ui-tests'))
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Select Xcode 26.6
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.6.app
+          xcodebuild -version
+
+      - name: Install pinned XcodeGen and generate the project
+        working-directory: ios
+        run: bash ci_scripts/ci_post_clone.sh
+
+      - name: Select iPhone Simulator (prefer iPhone 17 Pro Max)
+        id: simulator
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, re, sys
+          data = json.load(sys.stdin)["devices"]
+          def ver(k):
+              m = re.search(r"iOS-(\d+)-(\d+)", k)
+              return (int(m.group(1)), int(m.group(2))) if m else (0, 0)
+          runtimes = sorted((k for k in data if "iOS" in k and data[k]), key=ver, reverse=True)
+          for want in ("iPhone 17 Pro Max", None):
+              for rt in runtimes:
+                  for d in data[rt]:
+                      if not d.get("isAvailable"):
+                          continue
+                      if (want and d["name"] == want) or (not want and d["name"].startswith("iPhone")):
+                          print(d["udid"])
+                          sys.exit(0)
+          sys.exit(1)
+          ')
+          echo "Selected Simulator UDID: $SIMULATOR_ID"
+          echo "udid=$SIMULATOR_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests on iOS Simulator
+        run: |
+          xcodebuild test \
+            -project ios/BrainMap.xcodeproj \
+            -scheme BrainMap \
+            -configuration Debug \
+            -destination "platform=iOS Simulator,id=${{ steps.simulator.outputs.udid }}" \
+            -resultBundlePath "$RUNNER_TEMP/BrainMap-tier2.xcresult" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}"
+
+      - name: Upload xcresult artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: brainmap-tier2-xcresult-${{ github.run_number }}
+          path: ${{ runner.temp }}/BrainMap-tier2.xcresult
+          if-no-files-found: warn
+          retention-days: 7
