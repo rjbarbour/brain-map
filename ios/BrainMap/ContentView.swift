@@ -242,7 +242,7 @@ struct ContentView: View {
 
     private var header: some View {
         let availability = Self.headerAvailability(for: scene)
-        HStack(spacing: 10) {
+        return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(BrainMapScene.headerTitle).font(.title2.bold())
