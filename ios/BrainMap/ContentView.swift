@@ -396,6 +396,7 @@ struct ContentView: View {
     @State private var focusRequest = 0
     @State private var networkVisit: NetworkVisit?
     @State private var networkOrigin: NetworkOrigin?
+    @State private var networkDetailsExpanded = true
     @State private var labelsBeforeNetwork = false
     @State private var returnedFromNetwork = false
     @AccessibilityFocusState private var networkListFocused: Bool
@@ -597,8 +598,34 @@ struct ContentView: View {
     }
 
     private func networkPanel(_ visit: NetworkVisit, in scene: AtlasScene, wide: Bool, size: CGSize) -> some View {
-        ScrollView {
-            NetworkView(
+        VStack(spacing: 0) {
+            Button {
+                networkDetailsExpanded.toggle()
+            } label: {
+                Label(networkDetailsExpanded ? "Hide network details" : "Show network details",
+                      systemImage: networkDetailsExpanded ? "chevron.down" : "chevron.up")
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(networkDetailsExpanded ? "Expanded" : "Collapsed")
+            if networkDetailsExpanded {
+                ScrollView {
+                    networkDetails(visit, in: scene)
+                        .padding([.horizontal, .bottom], 16)
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
+        }
+        .frame(maxWidth: 420)
+        .frame(width: wide ? ViewportGeometry.sideWidth(in: size) : nil,
+               height: networkDetailsExpanded && !wide ? min(300, size.height * 0.42) : nil)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, ViewportGeometry.drawerInset)
+    }
+
+    private func networkDetails(_ visit: NetworkVisit, in scene: AtlasScene) -> some View {
+        NetworkView(
                 presentation: visit.presentation, conceptID: visit.conceptID, side: visit.side,
                 currentEvidence: visit.currentEvidence,
                 availability: networkAvailability(visit, in: scene),
@@ -615,15 +642,7 @@ struct ContentView: View {
                           current.show(side: side, inspection: &inspection, in: scene) else { return }
                     networkVisit = current
                 }
-            )
-            .padding(16)
-        }
-        .scrollBounceBehavior(.basedOnSize)
-        .frame(maxWidth: 420)
-        .frame(width: wide ? ViewportGeometry.sideWidth(in: size) : nil,
-               height: wide ? nil : min(360, size.height * 0.55))
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24))
-        .padding(.horizontal, ViewportGeometry.drawerInset)
+        )
     }
 
     private func networkAvailability(_ visit: NetworkVisit, in scene: AtlasScene) -> String {
@@ -649,6 +668,7 @@ struct ContentView: View {
         else { return }
         networkOrigin = origin
         labelsBeforeNetwork = labelsEnabled
+        networkDetailsExpanded = true
         networkVisit = visit
         inspection.closePanel()
         dismissingForReveal = true

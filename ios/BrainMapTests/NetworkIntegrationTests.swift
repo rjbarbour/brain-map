@@ -160,9 +160,16 @@ final class NetworkIntegrationTests: XCTestCase {
                 var visit = try XCTUnwrap(NetworkVisit(presentation: .circadian, conceptID: "S", side: side,
                                                       inspection: inspection, scene: scene))
 
+                let ambiguousParentHit = try XCTUnwrap(scene.selectableRecord(id: selected))
+                XCTAssertTrue(visit.tap(ambiguousParentHit, in: scene))
+                XCTAssertEqual(visit.conceptID, "H", "A hit on shared parent geometry identifies H")
+                XCTAssertEqual(visit.side, side)
+                XCTAssertTrue(visit.select("S"))
                 visit.select("D")
                 XCTAssertEqual(visit.conceptID, "D")
                 XCTAssertEqual(visit.side, side)
+                XCTAssertFalse(visit.select("unknown"))
+                XCTAssertEqual(visit.conceptID, "D")
                 XCTAssertEqual(snapshot(inspection), original, "Diagram reading does not mutate scene inspection")
                 visit.step(forward: true)
                 XCTAssertEqual(visit.conceptID, "L")
@@ -171,16 +178,17 @@ final class NetworkIntegrationTests: XCTestCase {
                 XCTAssertEqual(visit.conceptID, "D")
                 XCTAssertEqual(visit.currentEvidence, Evidence.record(id: "R2"))
 
+                var rayInspection = inspection
+                rayInspection.camera.apply(.front)
+                rayInspection.clip.reset()
+                render(rayInspection, visit: visit, in: scene)
                 let sceneHit = try XCTUnwrap(scene.selectableRecord(id: side == .left ? "LeftROI589" : "RightROI589"))
-                visit.tap(sceneHit, in: scene)
+                XCTAssertTrue(visit.tap(sceneHit, in: scene))
                 XCTAssertEqual(visit.conceptID, "L")
                 XCTAssertEqual(visit.side, side)
                 XCTAssertEqual(snapshot(inspection), original)
 
                 visit.surroundings = 0
-                var rayInspection = inspection
-                rayInspection.camera.apply(.front)
-                rayInspection.clip.reset()
                 render(rayInspection, visit: visit, in: scene)
                 for record in try XCTUnwrap(scene.manifest?.structures) {
                     let opacity = scene.effectiveOpacity(for: record)
