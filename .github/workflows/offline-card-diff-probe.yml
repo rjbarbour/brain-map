@@ -37,10 +37,18 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # Pin the reviewed PR, revision, main and exact status/path rows together.
-          pr = 0
-          head = ""
-          base = "be136818fb64d61a0e6b3e72c232ca4a3c893fcf"
-          rows = ()
+          pr = 180
+          head = "dea0dd8ddec0a296019f4bb76242a7ca1a8b190d"
+          base = "5dc86576a06dc4bf3f705462bface1bc648ba46d"
+          rows = (
+              "A ios/BrainMap/Inspection/AnatomyCardView.swift",
+              "A ios/BrainMapTests/AnatomyCardIntegrationTests.swift",
+              "M ios/BrainMap/Atlas/AtlasLayers.swift",
+              "M ios/BrainMap/ContentView.swift",
+              "M ios/BrainMap/Inspection/AtlasBrowser.swift",
+              "M ios/BrainMap/Inspection/AtlasPanels.swift",
+              "M ios/BrainMap/Inspection/ExteriorLabelOverlay.swift",
+          )
 
           control = ".github/workflows/offline-card-diff-probe.yml"
           root = "ios/BrainMap/"
