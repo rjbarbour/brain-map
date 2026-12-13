@@ -37,9 +37,9 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # The only four pins changed for subsequent candidates.
-          issue, pr = 0, 0
-          head = ""
-          base = "ebd28f91345ccc45da96bc9542e717cd60cb5ff4"
+          issue, pr = 170, 172
+          head = "1689cdffdc582f862698a32d65fb5303697aa1a3"
+          base = "be136818fb64d61a0e6b3e72c232ca4a3c893fcf"
 
           control = ".github/workflows/unsided-history-diff-probe.yml"
           root = "ios/BrainMap/"
