@@ -37,8 +37,8 @@ jobs:
           import os, plistlib, re, subprocess, sys
 
           # Pin the reviewed PR, revision and main together. RD-06 is fixed.
-          pr = 0
-          head = ""
+          pr = 186
+          head = "013c4e66f24e55f04ff9fe28ea2afeb20e088a68"
           base = "6324793f207e4d0a559df378e26a5da074a3a9ff"
 
           control = ".github/workflows/network-integration-diff-probe.yml"
