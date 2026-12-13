@@ -18,6 +18,7 @@ struct RelatedAreaJourney {
 
     private weak var scene: AtlasScene?
     private var history: History
+    let rootCard: AnatomyCardPresentation
     private(set) var currentFocus: String?
     private(set) var revision: UInt64 = 0
 
@@ -25,6 +26,7 @@ struct RelatedAreaJourney {
         guard scene.manifest != nil,
               AnatomyCardAdapter.reading(conceptID: root.content.conceptID, side: root.side) == root else { return nil }
         self.scene = scene
+        rootCard = root
         let snapshot = Snapshot(card: root, inspection: inspection)
         if let side = root.side {
             let role: RelatedAreaDestination.Role

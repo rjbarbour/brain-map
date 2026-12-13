@@ -15,6 +15,7 @@ struct AtlasBrowser: View {
     private let explanation: Binding<AnatomyCardPresentation?>?
     private let directExplanation: (AtlasStructureRecord) -> AnatomyCardPresentation?
     private let cardDestination: (@escaping () -> Void) -> AnyView
+    private let backOneVisit: () -> Bool
 
     @State private var localQuery = ""
     @AccessibilityFocusState private var focusedExplanation: String?
@@ -23,6 +24,7 @@ struct AtlasBrowser: View {
     init(manifest: AtlasManifest, selected: AtlasStructureRecord?,
          searchText: Binding<String>? = nil, explanation: Binding<AnatomyCardPresentation?>? = nil,
          directExplanation: @escaping (AtlasStructureRecord) -> AnatomyCardPresentation? = { _ in nil },
+         backOneVisit: @escaping () -> Bool = { false },
          cardDestination: @escaping (@escaping () -> Void) -> AnyView = { _ in AnyView(EmptyView()) },
          choose: @escaping (AtlasStructureRecord) -> Void) {
         self.manifest = manifest
@@ -32,6 +34,7 @@ struct AtlasBrowser: View {
         self.explanation = explanation
         self.directExplanation = directExplanation
         self.cardDestination = cardDestination
+        self.backOneVisit = backOneVisit
     }
 
     func isSelected(_ record: AtlasStructureRecord) -> Bool {
@@ -110,7 +113,7 @@ struct AtlasBrowser: View {
         Binding(
             get: { explanation?.wrappedValue == nil ? [] : [.explanation] },
             set: { path in
-                if path.isEmpty { closeExplanation() }
+                if path.isEmpty && !backOneVisit() { closeExplanation() }
             }
         )
     }

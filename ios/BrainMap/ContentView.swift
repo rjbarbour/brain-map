@@ -327,6 +327,7 @@ struct ContentView: View {
                             guard scene.selectableRecord(id: record.id) != nil else { return nil }
                             return AnatomyCardAdapter.selected(recordID: record.id, isPreview: false)
                         },
+                        backOneVisit: { backOneVisit(in: scene) },
                         cardDestination: { close in
                             AnyView(readingCard(in: scene, host: .search, close: close))
                         }
@@ -569,7 +570,8 @@ struct ContentView: View {
 
     @ViewBuilder
     private func readingCard(in scene: AtlasScene, host: Sheet, close: @escaping () -> Void) -> some View {
-        if let journey, journey.belongs(to: scene) {
+        if let journey, journey.belongs(to: scene),
+           host != .anatomy || inspection.selectedCard(in: scene) == journey.rootCard {
             let card = journey.card
             let sides = revealSides(for: journey, in: scene, host: host)
             AnatomyCardView(
@@ -592,17 +594,19 @@ struct ContentView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(journey.canGoBack || host == .search ? "Back" : "Done") {
-                        guard var current = self.journey, self.scene === scene else { return }
-                        if current.back(inspection: &inspection, scene: scene) {
-                            returnedExplanation = false
-                            self.journey = current
-                        } else {
-                            close()
-                        }
+                        if !backOneVisit(in: scene) { close() }
                     }
                 }
             }
         }
+    }
+
+    private func backOneVisit(in scene: AtlasScene) -> Bool {
+        guard var current = journey, self.scene === scene,
+              current.back(inspection: &inspection, scene: scene) else { return false }
+        returnedExplanation = false
+        journey = current
+        return true
     }
 
     private func revealSides(for journey: RelatedAreaJourney, in scene: AtlasScene, host: Sheet)
