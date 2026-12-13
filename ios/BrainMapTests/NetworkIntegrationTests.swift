@@ -159,6 +159,10 @@ final class NetworkIntegrationTests: XCTestCase {
                 let original = snapshot(inspection)
                 var visit = try XCTUnwrap(NetworkVisit(presentation: .circadian, conceptID: "S", side: side,
                                                       inspection: inspection, scene: scene))
+                var rayInspection = inspection
+                rayInspection.camera.apply(.front)
+                rayInspection.clip.reset()
+                render(rayInspection, visit: visit, in: scene)
 
                 let ambiguousParentHit = try XCTUnwrap(scene.selectableRecord(id: selected))
                 XCTAssertTrue(visit.tap(ambiguousParentHit, in: scene))
@@ -178,10 +182,6 @@ final class NetworkIntegrationTests: XCTestCase {
                 XCTAssertEqual(visit.conceptID, "D")
                 XCTAssertEqual(visit.currentEvidence, Evidence.record(id: "R2"))
 
-                var rayInspection = inspection
-                rayInspection.camera.apply(.front)
-                rayInspection.clip.reset()
-                render(rayInspection, visit: visit, in: scene)
                 let sceneHit = try XCTUnwrap(scene.selectableRecord(id: side == .left ? "LeftROI589" : "RightROI589"))
                 XCTAssertTrue(visit.tap(sceneHit, in: scene))
                 XCTAssertEqual(visit.conceptID, "L")
