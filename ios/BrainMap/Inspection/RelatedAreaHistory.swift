@@ -71,7 +71,7 @@ struct UnsidedAreaHistory<Snapshot> {
             entries: AnatomyContentV1.entries,
             citations: AnatomyContentV1.citations
         )
-        guard matches.contains(where: { $0.target.id == conceptID }) || AnatomyContentV1.entries.contains(where: { $0.id == conceptID }) else { return false }
+        guard matches.contains(where: { $0.target.id == conceptID }) else { return false }
         visits.push(Visit(conceptID: conceptID, snapshot: snapshot))
         return true
     }
