@@ -1,4 +1,5 @@
 import Foundation
+import RealityKit
 import XCTest
 @testable import BrainMap
 
@@ -52,6 +53,45 @@ final class AtlasInfoTests: XCTestCase {
         XCTAssertFalse(description.contains("10.5522/04/24243835"))
         XCTAssertFalse(description.contains("cc0"))
         assertVersionAndWarning(content)
+    }
+
+    @MainActor
+    func testHeaderAvailabilityFromLoadingToAtlas() async throws {
+        var inspection = InspectionState()
+        var scene: AtlasScene? = nil
+        let loading = ContentView.headerAvailability(for: scene)
+        XCTAssertFalse(loading.about)
+        XCTAssertFalse(loading.search)
+
+        let manifest = try makeManifest(doi: "10.1234/stub.42")
+        scene = inspection.load(.loaded(root: Entity(), manifest: manifest))
+        let content = AtlasInfoContent(manifest: scene?.manifest)
+        XCTAssertEqual(content.dataset?.doi, "10.1234/stub.42")
+        XCTAssertEqual(content.dataset?.license, "CC0-1.0")
+        XCTAssertTrue(content.description.lowercased().contains("mirrored"))
+        XCTAssertFalse(content.description.lowercased().contains("illustrative"))
+        let resolved = ContentView.headerAvailability(for: scene)
+        XCTAssertTrue(resolved.about)
+        XCTAssertTrue(resolved.search)
+    }
+
+    @MainActor
+    func testHeaderAvailabilityFromLoadingToPreview() async throws {
+        var inspection = InspectionState()
+        var scene: AtlasScene? = nil
+        let loading = ContentView.headerAvailability(for: scene)
+        XCTAssertFalse(loading.about)
+        XCTAssertFalse(loading.search)
+
+        scene = inspection.load(.fallbackProcedural(root: Entity(), reason: "Test"))
+        let preview = try XCTUnwrap(scene)
+        XCTAssertNil(preview.manifest)
+        let content = AtlasInfoContent(manifest: preview.manifest)
+        XCTAssertNil(content.dataset)
+        XCTAssertTrue(content.description.lowercased().contains("illustrative"))
+        let resolved = ContentView.headerAvailability(for: preview)
+        XCTAssertTrue(resolved.about)
+        XCTAssertFalse(resolved.search)
     }
 
     private func assertVersionAndWarning(_ content: AtlasInfoContent, file: StaticString = #filePath, line: UInt = #line) {
