@@ -13,7 +13,7 @@ struct AtlasBrowser: View {
     private let choose: (AtlasStructureRecord) -> Void
     private let searchText: Binding<String>?
     private let explanation: Binding<AnatomyCardPresentation?>?
-    private let focusShowOnAppear: Bool
+    private let focusShowOnAppear: Binding<Bool>
     private let directExplanation: (AtlasStructureRecord) -> AnatomyCardPresentation?
     private let availableSides: (AnatomyCardPresentation) -> [AnatomyCardPresentation.Side]
     private let show: (AnatomyCardPresentation, AnatomyCardPresentation.Side?) -> Void
@@ -24,7 +24,7 @@ struct AtlasBrowser: View {
 
     init(manifest: AtlasManifest, selected: AtlasStructureRecord?,
          searchText: Binding<String>? = nil, explanation: Binding<AnatomyCardPresentation?>? = nil,
-         focusShowOnAppear: Bool = false,
+         focusShowOnAppear: Binding<Bool> = .constant(false),
          directExplanation: @escaping (AtlasStructureRecord) -> AnatomyCardPresentation? = { _ in nil },
          availableSides: @escaping (AnatomyCardPresentation) -> [AnatomyCardPresentation.Side] = { _ in [] },
          show: @escaping (AnatomyCardPresentation, AnatomyCardPresentation.Side?) -> Void = { _, _ in },
@@ -110,7 +110,7 @@ struct AtlasBrowser: View {
                 if let card = explanation?.wrappedValue {
                     let sides = availableSides(card)
                     AnatomyCardView(presentation: card, canShowContainingRegion: !sides.isEmpty,
-                                    availableSides: sides, focusShowOnAppear: focusShowOnAppear) {
+                                    availableSides: sides, focusShowOnAppear: focusShowOnAppear.wrappedValue) {
                         show(card, $0)
                     }
                 }
@@ -124,6 +124,7 @@ struct AtlasBrowser: View {
             set: { path in
                 guard path.isEmpty, let card = explanation?.wrappedValue else { return }
                 explanation?.wrappedValue = nil
+                focusShowOnAppear.wrappedValue = false
                 if case let .selected(id)? = card.target {
                     focusedExplanation = id
                 } else {

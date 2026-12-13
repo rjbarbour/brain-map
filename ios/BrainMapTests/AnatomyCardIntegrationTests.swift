@@ -119,6 +119,11 @@ final class AnatomyCardIntegrationTests: XCTestCase {
         resetClip.reset()
         XCTAssertEqual(state.clip, resetClip)
         XCTAssertEqual(state.surroundings, 0)
+        scene.update(camera: state.camera, clip: state.clip, layers: state.layers,
+                     selected: state.selection, surroundings: state.surroundings)
+        for record in try XCTUnwrap(scene.manifest?.structures) {
+            XCTAssertEqual(scene.effectiveOpacity(for: record), record.id == "LeftHypothalamus" ? 1 : 0)
+        }
         XCTAssertEqual(state.layers.opacity["deep_forebrain"], 1)
         let returned = try XCTUnwrap(state.returnFromContainingRegion(in: scene))
         XCTAssertEqual(returned, grouped)
@@ -160,6 +165,14 @@ final class AnatomyCardIntegrationTests: XCTestCase {
         let rightDMH = try XCTUnwrap(AnatomyCardAdapter.grouped(query: "right DMH", isPreview: false).first)
         XCTAssertFalse(state.showContainingRegion(for: rightDMH, side: nil,
                                                    in: self.scene(includeRightParent: false)))
+        let current = self.scene()
+        XCTAssertTrue(state.showContainingRegion(for: rightDMH, side: nil, in: current))
+        let replacement = self.scene()
+        XCTAssertNil(state.returnFromContainingRegion(in: replacement))
+        XCTAssertFalse(state.canReturnFromContainingRegion)
+        let preview = state.load(.fallbackProcedural(root: Entity(), reason: "Fixture"))
+        XCTAssertNil(state.selectedCard(in: preview))
+        XCTAssertFalse(state.showContainingRegion(for: rightDMH, side: nil, in: preview))
         XCTAssertNil(AnatomyCardAdapter.selected(recordID: "UncoveredRecord", isPreview: false))
         XCTAssertNil(AnatomyCardAdapter.selected(recordID: "RightROI589", isPreview: true))
         XCTAssertEqual(AnatomyCardAdapter.grouped(query: "SCN", isPreview: true), [])
@@ -227,5 +240,43 @@ final class AnatomyCardIntegrationTests: XCTestCase {
                                   rect: CGRect(x: 180, y: 126, width: 70, height: 28))])
         let offscreen = [exterior, labelRecord("RightROI589", [.init(x: -5, y: 240)])]
         XCTAssertEqual(resolveLabels(offscreen).map(\.id), ["LeftHemisphere"])
+    }
+
+    func testSelectedInnerSamplesFollowDisplayedCutFlipAndShiftWhileFaded() async throws {
+        let scene = scene()
+        let selected = try XCTUnwrap(scene.selectableRecord(id: "RightROI589"))
+        for (name, node) in scene.nodes where name != selected.entityName {
+            node.position.x = 0.3
+        }
+        let viewport = CGRect(x: 0, y: 0, width: 430, height: 700)
+        var position = ViewportPosition()
+        position.moveDown()
+        let geometry = ViewportGeometry(size: viewport.size, position: position)
+        let viewportOrigin = CGPoint(x: 215, y: 350)
+        var clip = ClipPlaneState()
+        func labels(fade: Float) -> [Placement] {
+            scene.update(camera: BrainCameraState(preset: .front), clip: clip, layers: AtlasLayers(),
+                         selected: selected, viewport: viewport.size, surroundings: fade)
+            let samples = scene.exteriorLabelSamples(in: viewport, selectedInner: selected) { world in
+                geometry.workspacePoint(CGPoint(x: viewportOrigin.x + CGFloat(world.x) * 2000,
+                                                y: viewportOrigin.y - CGFloat(world.y) * 2000))
+            } ray: { point in
+                guard let local = geometry.localPoint(point) else { return nil }
+                return AtlasRay(
+                    origin: [Float((local.x - viewportOrigin.x) / 2000),
+                             Float((viewportOrigin.y - local.y) / 2000), 0.3],
+                    direction: [0, 0, -1]
+                )
+            }
+            return resolveLabels([LabelRecord(id: selected.id, size: CGSize(width: 70, height: 44),
+                                              samples: samples[selected.id] ?? [])])
+        }
+        let faded = labels(fade: 0.2)
+        XCTAssertEqual(faded.map(\.id), [selected.id])
+        XCTAssertEqual(labels(fade: 0), faded)
+        clip.coronal = ClipAxisState(isEnabled: true, positionMm: -10)
+        XCTAssertEqual(labels(fade: 0), scene.canClip ? [] : faded)
+        clip.coronal.flipDirection = true
+        XCTAssertEqual(labels(fade: 0).map(\.id), [selected.id])
     }
 }

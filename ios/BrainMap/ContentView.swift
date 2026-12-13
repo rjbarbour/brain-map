@@ -256,6 +256,7 @@ struct ContentView: View {
     @State private var searchExplanation: AnatomyCardPresentation?
     @State private var searchQuery = ""
     @State private var returnSearchQuery = ""
+    @State private var returnLabelsEnabled = false
     @State private var returnedExplanation = false
     @State private var cardSource: CardSource?
     @State private var restoredFocus: CardSource?
@@ -297,7 +298,7 @@ struct ContentView: View {
                     AtlasBrowser(
                         manifest: manifest, selected: inspection.selection,
                         searchText: $searchQuery, explanation: $searchExplanation,
-                        focusShowOnAppear: returnedExplanation,
+                        focusShowOnAppear: $returnedExplanation,
                         directExplanation: { record in
                             guard scene.selectableRecord(id: record.id) != nil else { return nil }
                             return AnatomyCardAdapter.selected(recordID: record.id, isPreview: false)
@@ -312,6 +313,7 @@ struct ContentView: View {
                             guard self.scene === scene,
                                   inspection.showContainingRegion(for: card, side: side, in: scene) else { return }
                             returnSearchQuery = searchQuery
+                            returnLabelsEnabled = labelsEnabled
                             sheet = nil
                         }
                     ) { record in
@@ -510,6 +512,7 @@ struct ContentView: View {
                 Button("Return to explanation", systemImage: "arrow.uturn.backward") {
                     guard let card = inspection.returnFromContainingRegion(in: scene) else { return }
                     searchQuery = returnSearchQuery
+                    labelsEnabled = returnLabelsEnabled
                     searchExplanation = card
                     returnedExplanation = true
                     sheet = .search
