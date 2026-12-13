@@ -88,6 +88,23 @@ final class RelatedAreaResolverTests: XCTestCase {
                                    : link.target == "H" ? ["AtlasH", "Human", "SCNref"]
                                    : link.target == "D" ? ["AtlasH", "Human", "AJ"]
                                    : ["AtlasH", "Human", "SCNref"])
+
+                    if source == "D" && link.target == "H" {
+                        let atlasH = try XCTUnwrap(option.evidence.citations.first { $0.key == "AtlasH" })
+                        XCTAssertEqual(atlasH.identifier, "10.5522/04/24243835")
+                        XCTAssertEqual(atlasH.locator,
+                                       "Brain Map #57, forebrain audit (7660121428). Hypothalamus group, 28 labels including 160 and 229.")
+                    }
+                    if link.target == "L" {
+                        let atlasL = try XCTUnwrap(option.content.references.first { $0.key == "AtlasL" })
+                        XCTAssertEqual(atlasL.identifier, "10.5522/04/24243835")
+                        XCTAssertEqual(atlasL.locator,
+                                       "Brain Map #57, brainstem audit (7660131302). Row 589, paired records.")
+                        let aj = try XCTUnwrap(option.evidence.citations.first { $0.key == "AJ" })
+                        XCTAssertEqual(aj.identifier, "11426230")
+                        XCTAssertEqual(aj.locator,
+                                       "Abstract and Figs. 3–8, especially Fig. 8 for daily phase in rats.")
+                    }
                 }
             }
         }
