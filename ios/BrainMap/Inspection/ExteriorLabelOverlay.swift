@@ -11,6 +11,9 @@ struct ExteriorLabelOverlay: View {
     let currentRevision: UInt64
     let sampleRevision: UInt64
     let samples: [String: [ExteriorLabelPlacement.Sample]]
+    var selectedInnerID: String? = nil
+    var focusRequest: Int = 0
+    var openExplanation: ((String) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.legibilityWeight) private var weight
@@ -21,16 +24,19 @@ struct ExteriorLabelOverlay: View {
         let size: CGSize
     }
     @State private var sizes: [String: Measurement] = [:]
+    @AccessibilityFocusState private var innerIsFocused: Bool
 
     static func resolve(
         workspace: CGRect, exclusions: [CGRect], selectedID: String?,
         enabled: Bool, manifestPresent: Bool, currentRevision: UInt64, sampleRevision: UInt64,
-        records: [ExteriorLabelPlacement.Record], exteriorIDs: Set<String>? = nil
+        records: [ExteriorLabelPlacement.Record], exteriorIDs: Set<String>? = nil,
+        selectedInnerID: String? = nil
     ) -> [ExteriorLabelPlacement.Placement] {
         guard enabled, manifestPresent, currentRevision == sampleRevision else { return [] }
         var seen = Set<String>()
         let candidates = records.compactMap { record -> ExteriorLabelPlacement.Record? in
-            guard (exteriorIDs ?? ExteriorLabelSampling.entityNames).contains(record.id),
+            guard (exteriorIDs ?? ExteriorLabelSampling.entityNames).contains(record.id)
+                    || (record.id == selectedInnerID && record.id == selectedID),
                   seen.insert(record.id).inserted else { return nil }
             return .init(id: record.id, size: record.size, samples: Array(record.samples.prefix(2)))
         }
@@ -42,7 +48,10 @@ struct ExteriorLabelOverlay: View {
 
     var body: some View {
         if enabled, let manifest, currentRevision == sampleRevision {
-            let subjects = manifest.structures.filter { ExteriorLabelSampling.entityNames.contains($0.entityName) }
+            let exterior = manifest.structures.filter { ExteriorLabelSampling.entityNames.contains($0.entityName) }
+            let inner = selectedInnerID == selectedID
+                ? manifest.structures.first(where: { $0.id == selectedInnerID }) : nil
+            let subjects = exterior + (inner.map { [$0] } ?? [])
             let currentSize = typeSize
             let bold = weight == .bold
             let records = subjects.map { subject in
@@ -57,13 +66,15 @@ struct ExteriorLabelOverlay: View {
             let placements = Self.resolve(
                 workspace: workspace, exclusions: exclusions, selectedID: selectedID,
                 enabled: enabled, manifestPresent: true, currentRevision: currentRevision,
-                sampleRevision: sampleRevision, records: records, exteriorIDs: Set(subjects.map(\.id))
+                sampleRevision: sampleRevision, records: records, exteriorIDs: Set(exterior.map(\.id)),
+                selectedInnerID: inner?.id
             )
             ZStack(alignment: .topLeading) {
                 ForEach(subjects) { subject in
-                    label(subject.displayName)
+                    label(subject.displayName, interactive: subject.id == inner?.id)
                         .hidden()
                         .accessibilityHidden(true)
+                        .allowsHitTesting(false)
                         .onGeometryChange(for: Measurement.self) { proxy in
                             Measurement(name: subject.displayName, typeSize: currentSize,
                                         bold: bold, size: proxy.size)
@@ -73,24 +84,44 @@ struct ExteriorLabelOverlay: View {
                 }
                 ForEach(placements, id: \.id) { placement in
                     if let subject = subjects.first(where: { $0.id == placement.id }) {
-                        label(subject.displayName)
+                        placedLabel(subject, interactive: subject.id == inner?.id)
                             .position(x: placement.rect.midX - workspace.minX,
                                       y: placement.rect.midY - workspace.minY)
                     }
                 }
             }
             .frame(width: workspace.width, height: workspace.height, alignment: .topLeading)
-            .allowsHitTesting(false)
             .transaction { $0.animation = nil }
+            .onChange(of: focusRequest) { _, request in
+                if request != 0 { innerIsFocused = true }
+            }
         }
     }
 
-    private func label(_ name: String) -> some View {
+    @ViewBuilder
+    private func placedLabel(_ subject: AtlasStructureRecord, interactive: Bool) -> some View {
+        if interactive, let openExplanation {
+            Button { openExplanation(subject.id) } label: {
+                label(subject.displayName, interactive: true)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(subject.displayName), \(subject.side)")
+            .accessibilityHint("Opens the anatomy explanation.")
+            .accessibilityFocused($innerIsFocused)
+        } else {
+            label(subject.displayName, interactive: interactive)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func label(_ name: String, interactive: Bool) -> some View {
         Text(verbatim: name)
             .font(.caption.weight(.semibold))
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
             .background(.regularMaterial, in: Capsule())
+            .frame(minWidth: interactive ? 44 : nil, minHeight: interactive ? 44 : nil)
             .fixedSize()
     }
 }

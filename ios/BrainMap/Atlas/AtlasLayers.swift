@@ -122,12 +122,28 @@ final class AtlasScene {
         opacityByID[record.id] ?? 0
     }
 
+    func selectableRecord(id: String) -> AtlasStructureRecord? {
+        guard let record = manifest?.structures.first(where: { $0.id == id }),
+              nodes[record.entityName] != nil else { return nil }
+        return record
+    }
+
+    func selectedInnerLabelRecord(_ record: AtlasStructureRecord?) -> AtlasStructureRecord? {
+        guard let record, let current = selectableRecord(id: record.id),
+              !AtlasManifest.outerTiers.contains(current.tier),
+              AnatomyCardAdapter.selected(recordID: current.id, isPreview: false) != nil else { return nil }
+        return current
+    }
+
     func exteriorLabelSamples(
-        in viewport: CGRect, project: (SIMD3<Float>) -> CGPoint?, ray: (CGPoint) -> AtlasRay?
+        in viewport: CGRect, selectedInner: AtlasStructureRecord? = nil,
+        project: (SIMD3<Float>) -> CGPoint?, ray: (CGPoint) -> AtlasRay?
     ) -> [String: [ExteriorLabelPlacement.Sample]] {
         guard let manifest, viewport.width > 0, viewport.height > 0 else { return [:] }
         var samples: [String: [ExteriorLabelPlacement.Sample]] = [:]
-        for record in manifest.structures where ExteriorLabelSampling.entityNames.contains(record.entityName) {
+        let innerID = selectedInnerLabelRecord(selectedInner)?.id
+        for record in manifest.structures
+        where ExteriorLabelSampling.entityNames.contains(record.entityName) || record.id == innerID {
             let alpha = effectiveOpacity(for: record)
             guard alpha > 0, let node = nodes[record.entityName], node.isEnabledInHierarchy,
                   let mesh = node.components[ModelComponent.self]?.mesh else { continue }
