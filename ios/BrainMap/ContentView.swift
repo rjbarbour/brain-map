@@ -303,7 +303,8 @@ struct ContentView: View {
                             return AnatomyCardAdapter.selected(recordID: record.id, isPreview: false)
                         },
                         availableSides: { card in
-                            [AnatomyCardPresentation.Side.left, .right].filter {
+                            guard !inspection.canReturnFromContainingRegion else { return [] }
+                            return [AnatomyCardPresentation.Side.left, .right].filter {
                                 inspection.containingRegion(for: card, side: $0, in: scene) != nil
                             }
                         },

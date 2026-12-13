@@ -115,7 +115,9 @@ final class AnatomyCardIntegrationTests: XCTestCase {
         XCTAssertTrue(state.showContainingRegion(for: grouped, side: .left, in: scene))
         XCTAssertEqual(state.selection?.id, "LeftHypothalamus")
         XCTAssertEqual(state.camera, BrainCameraState())
-        XCTAssertEqual(state.clip, ClipPlaneState())
+        var resetClip = clip
+        resetClip.reset()
+        XCTAssertEqual(state.clip, resetClip)
         XCTAssertEqual(state.surroundings, 0)
         XCTAssertEqual(state.layers.opacity["deep_forebrain"], 1)
         let returned = try XCTUnwrap(state.returnFromContainingRegion(in: scene))
@@ -163,14 +165,17 @@ final class AnatomyCardIntegrationTests: XCTestCase {
         XCTAssertEqual(AnatomyCardAdapter.grouped(query: "SCN", isPreview: true), [])
     }
 
-    private func labelRecord(_ id: String, _ points: [CGPoint], retained: Bool = true) -> LabelRecord {
+    private func labelRecord(
+        _ id: String, _ points: [CGPoint], retained: Bool = true,
+        frontmost: String? = nil, picked: String? = nil
+    ) -> LabelRecord {
         LabelRecord(id: id, size: CGSize(width: 70, height: 28), samples: points.map { point in
             LabelSample(point: point, enabled: true, retained: retained, inIsolationScope: true,
-                        visibleSurfaceID: id, pickerID: id)
+                        visibleSurfaceID: frontmost ?? id, pickerID: picked ?? id)
         })
     }
 
-    private func resolveLabels(_ records: [LabelRecord], innerID: String? = "LeftROI589",
+    private func resolveLabels(_ records: [LabelRecord], innerID: String? = "RightROI589",
                                current: UInt64 = 7, sampled: UInt64 = 7,
                                enabled: Bool = true, exclusions: [CGRect] = []) -> [Placement] {
         ExteriorLabelOverlay.resolve(
@@ -185,7 +190,7 @@ final class AnatomyCardIntegrationTests: XCTestCase {
         let scene = scene()
         let selected = try XCTUnwrap(scene.selectableRecord(id: "RightROI589"))
         XCTAssertEqual(scene.selectedInnerLabelRecord(selected)?.id, "RightROI589")
-        XCTAssertNil(scene.selectedInnerLabelRecord(scene.selectableRecord(id: "LeftHypothalamus")))
+        XCTAssertNil(scene.selectedInnerLabelRecord(scene.selectableRecord(id: "LeftSCN")))
         // A stale caller record cannot change the current catalogue's eligibility.
         XCTAssertEqual(scene.selectedInnerLabelRecord(scene.selectableRecord(id: "RightROI589").map {
             structure($0.id, $0.entityName, tier: "cortex", side: "right")
@@ -209,6 +214,10 @@ final class AnatomyCardIntegrationTests: XCTestCase {
         XCTAssertEqual(resolveLabels([exterior, inner]).map(\.id), ["RightROI589", "LeftHemisphere"])
         XCTAssertEqual(resolveLabels([exterior, labelRecord("RightROI589", [.init(x: 215, y: 240)], retained: false)]).map(\.id),
                        ["LeftHemisphere"])
+        let obscured = labelRecord("RightROI589", [.init(x: 215, y: 240)], frontmost: "LeftHemisphere")
+        XCTAssertEqual(resolveLabels([exterior, obscured]).map(\.id), ["LeftHemisphere"])
+        let wrongPick = labelRecord("RightROI589", [.init(x: 215, y: 240)], picked: "LeftROI589")
+        XCTAssertEqual(resolveLabels([exterior, wrongPick]).map(\.id), ["LeftHemisphere"])
         XCTAssertEqual(resolveLabels([exterior, inner], current: 8, sampled: 7), [])
         XCTAssertEqual(resolveLabels([exterior, inner], enabled: false), [])
         XCTAssertEqual(resolveLabels([exterior, inner], innerID: nil).map(\.id), ["LeftHemisphere"])
