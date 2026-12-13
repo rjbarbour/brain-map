@@ -60,6 +60,9 @@ struct StructureInspector: View {
     @Binding var surroundings: Float
     let close: () -> Void
     let datasetName: String
+    var openExplanation: (() -> Void)? = nil
+    var explanationFocusRequest: Int = 0
+    @AccessibilityFocusState private var explanationIsFocused: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -81,6 +84,14 @@ struct StructureInspector: View {
             }
             Text("\(record.layerName) · \(record.side)")
                 .font(.subheadline)
+            if let openExplanation {
+                Button("Anatomy explanation", systemImage: "book", action: openExplanation)
+                    .frame(minHeight: 44)
+                    .accessibilityFocused($explanationIsFocused)
+                    .onChange(of: explanationFocusRequest) { _, request in
+                        if request != 0 { explanationIsFocused = true }
+                    }
+            }
             surroundingsControl
             centroid
                 .font(.caption.monospacedDigit())

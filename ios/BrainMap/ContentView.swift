@@ -65,6 +65,20 @@ struct InspectionState {
     var position = ViewportPosition()
     private var context: (camera: BrainCameraState, position: ViewportPosition)?
     var isolated: Bool { context != nil }
+    private var containingRegionReturn: ContainingRegionReturn?
+    var canReturnFromContainingRegion: Bool { containingRegionReturn != nil }
+
+    private final class ContainingRegionReturn {
+        weak var scene: AtlasScene?
+        let inspection: InspectionState
+        let card: AnatomyCardPresentation
+
+        init(scene: AtlasScene, inspection: InspectionState, card: AnatomyCardPresentation) {
+            self.scene = scene
+            self.inspection = inspection
+            self.card = card
+        }
+    }
 
     mutating func load(_ result: AtlasLoadResult) -> AtlasScene {
         self = InspectionState()
@@ -76,8 +90,7 @@ struct InspectionState {
 
     mutating func select(_ record: AtlasStructureRecord?, in scene: AtlasScene, reveal: Bool = false) {
         guard let record,
-              let current = scene.manifest?.structures.first(where: { $0.id == record.id }),
-              scene.nodes[current.entityName] != nil else {
+              let current = scene.selectableRecord(id: record.id) else {
             clearSelection()
             return
         }
@@ -93,6 +106,47 @@ struct InspectionState {
             position.centre()
             camera.apply(.reset)
         }
+    }
+
+    func selectedCard(in scene: AtlasScene) -> AnatomyCardPresentation? {
+        guard let id = selection?.id, scene.selectableRecord(id: id) != nil else { return nil }
+        return AnatomyCardAdapter.selected(recordID: id, isPreview: false)
+    }
+
+    func containingRegion(
+        for card: AnatomyCardPresentation, side: AnatomyCardPresentation.Side?, in scene: AtlasScene
+    ) -> AtlasStructureRecord? {
+        guard scene.manifest != nil,
+              AnatomyCardAdapter.grouped(conceptID: card.content.conceptID, side: card.side,
+                                         isPreview: false) == card,
+              card.side == nil || side == nil || card.side == side,
+              let side = card.side ?? side,
+              let resolved = AnatomyCardAdapter.grouped(conceptID: card.content.conceptID, side: side,
+                                                        isPreview: false),
+              case let .containingRegionOnly(id, _)? = resolved.target else { return nil }
+        return scene.selectableRecord(id: id)
+    }
+
+    @discardableResult
+    mutating func showContainingRegion(
+        for card: AnatomyCardPresentation, side: AnatomyCardPresentation.Side?, in scene: AtlasScene
+    ) -> Bool {
+        guard containingRegionReturn == nil,
+              let parent = containingRegion(for: card, side: side, in: scene) else { return false }
+        containingRegionReturn = ContainingRegionReturn(scene: scene, inspection: self, card: card)
+        select(parent, in: scene, reveal: true)
+        surroundings = 0
+        return true
+    }
+
+    mutating func returnFromContainingRegion(in scene: AtlasScene) -> AnatomyCardPresentation? {
+        guard let saved = containingRegionReturn else { return nil }
+        guard saved.scene === scene else {
+            containingRegionReturn = nil
+            return nil
+        }
+        self = saved.inspection
+        return saved.card
     }
 
     mutating func setIsolation(_ enabled: Bool, in scene: AtlasScene) {
@@ -187,14 +241,26 @@ struct InspectionState {
 
 struct ContentView: View {
     private enum Sheet: String, Identifiable {
-        case search, info
+        case search, info, anatomy
         var id: Self { self }
+    }
+    private enum CardSource: Equatable {
+        case inspector, label
     }
 
     @State private var inspection = InspectionState()
     @State private var scene: AtlasScene?
     @State private var sheet: Sheet?
     @State private var labelsEnabled = false
+    @State private var selectedExplanation: AnatomyCardPresentation?
+    @State private var searchExplanation: AnatomyCardPresentation?
+    @State private var searchQuery = ""
+    @State private var returnSearchQuery = ""
+    @State private var returnLabelsEnabled = false
+    @State private var returnedExplanation = false
+    @State private var cardSource: CardSource?
+    @State private var restoredFocus: CardSource?
+    @State private var focusRequest = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -219,16 +285,51 @@ struct ContentView: View {
             guard scene == nil else { return }
             let result = await AtlasLoader.load()
             guard !Task.isCancelled else { return }
+            selectedExplanation = nil
+            searchExplanation = nil
             scene = inspection.load(result)
         }
-        .sheet(item: $sheet) { item in
+        .sheet(item: $sheet, onDismiss: restoreCardSourceFocus) { item in
             switch item {
             case .info:
                 AtlasInfo(manifest: scene?.manifest)
             case .search:
                 if let scene, let manifest = scene.manifest {
-                    AtlasBrowser(manifest: manifest, selected: inspection.selection) { record in
+                    AtlasBrowser(
+                        manifest: manifest, selected: inspection.selection,
+                        searchText: $searchQuery, explanation: $searchExplanation,
+                        focusShowOnAppear: $returnedExplanation,
+                        directExplanation: { record in
+                            guard scene.selectableRecord(id: record.id) != nil else { return nil }
+                            return AnatomyCardAdapter.selected(recordID: record.id, isPreview: false)
+                        },
+                        availableSides: { card in
+                            guard !inspection.canReturnFromContainingRegion else { return [] }
+                            return [AnatomyCardPresentation.Side.left, .right].filter {
+                                inspection.containingRegion(for: card, side: $0, in: scene) != nil
+                            }
+                        },
+                        show: { card, side in
+                            guard self.scene === scene,
+                                  inspection.showContainingRegion(for: card, side: side, in: scene) else { return }
+                            returnSearchQuery = searchQuery
+                            returnLabelsEnabled = labelsEnabled
+                            sheet = nil
+                        }
+                    ) { record in
                         inspection.select(record, in: scene, reveal: true)
+                    }
+                }
+            case .anatomy:
+                if let scene, let selectedExplanation,
+                   inspection.selectedCard(in: scene) == selectedExplanation {
+                    NavigationStack {
+                        AnatomyCardView(presentation: selectedExplanation, canShowContainingRegion: false) { _ in }
+                            .toolbar {
+                                ToolbarItem(placement: .cancellationAction) {
+                                    Button("Done") { sheet = nil }
+                                }
+                            }
                     }
                 }
             }
@@ -256,7 +357,12 @@ struct ContentView: View {
             .minimumScaleFactor(0.65)
             Spacer(minLength: 0)
             if availability.search {
-                Button("Search", systemImage: "magnifyingglass") { sheet = .search }
+                Button("Search", systemImage: "magnifyingglass") {
+                    searchQuery = ""
+                    searchExplanation = nil
+                    returnedExplanation = false
+                    sheet = .search
+                }
             }
             Button("About Brain Map", systemImage: "info.circle") {
                 guard Self.headerAvailability(for: scene).about else { return }
@@ -276,7 +382,10 @@ struct ContentView: View {
             let wide = ViewportGeometry.isWide(proxy.size)
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                InspectionViewport(scene: scene, inspection: $inspection, labelsEnabled: labelsEnabled)
+                InspectionViewport(scene: scene, inspection: $inspection, labelsEnabled: labelsEnabled,
+                                   labelFocusRequest: restoredFocus == .label ? focusRequest : 0) { id in
+                    openSelectedCard(id: id, in: scene, source: .label)
+                }
                     .id(ObjectIdentifier(scene))
                 if inspection.panel != nil || inspection.selection != nil {
                     drawer(scene, wide: wide, size: proxy.size)
@@ -324,7 +433,9 @@ struct ContentView: View {
                             }
                         ),
                         close: { inspection.clearSelection() },
-                        datasetName: manifest.dataset.name
+                        datasetName: manifest.dataset.name,
+                        openExplanation: inspectorExplanation(for: selection, in: scene),
+                        explanationFocusRequest: restoredFocus == .inspector ? focusRequest : 0
                     )
                 }
             }
@@ -397,8 +508,41 @@ struct ContentView: View {
             .frame(maxWidth: 480)
             .glassEffect(in: .rect(cornerRadius: 28))
             .padding(.vertical, 8)
+            if inspection.canReturnFromContainingRegion {
+                Button("Return to explanation", systemImage: "arrow.uturn.backward") {
+                    guard let card = inspection.returnFromContainingRegion(in: scene) else { return }
+                    searchQuery = returnSearchQuery
+                    labelsEnabled = returnLabelsEnabled
+                    searchExplanation = card
+                    returnedExplanation = true
+                    sheet = .search
+                }
+                .frame(minHeight: 44)
+            }
         }
         .padding(.horizontal, 14)
+    }
+
+    private func inspectorExplanation(for record: AtlasStructureRecord, in scene: AtlasScene) -> (() -> Void)? {
+        guard inspection.selectedCard(in: scene) != nil else { return nil }
+        return { openSelectedCard(id: record.id, in: scene, source: .inspector) }
+    }
+
+    private func openSelectedCard(id: String, in scene: AtlasScene, source: CardSource) {
+        guard self.scene === scene, inspection.selection?.id == id,
+              let card = inspection.selectedCard(in: scene) else { return }
+        selectedExplanation = card
+        cardSource = source
+        sheet = .anatomy
+    }
+
+    private func restoreCardSourceFocus() {
+        if let cardSource {
+            restoredFocus = cardSource
+            focusRequest += 1
+        }
+        cardSource = nil
+        selectedExplanation = nil
     }
 
     private var sliceStatus: String {
@@ -423,6 +567,8 @@ private struct InspectionViewport: View {
     let scene: AtlasScene
     @Binding var inspection: InspectionState
     let labelsEnabled: Bool
+    let labelFocusRequest: Int
+    let openExplanation: (String) -> Void
     @State private var projection: RealityViewCameraContent?
     @State private var labelSnapshot: LabelSnapshot?
     @State private var labelUpdates = LabelUpdates()
@@ -459,6 +605,7 @@ private struct InspectionViewport: View {
                                    surroundings: inspection.surroundings)
             let snapshot = labelSnapshot
             let sampleRevision = snapshot?.frame == frame ? snapshot?.revision : nil
+            let selectedInner = scene.selectedInnerLabelRecord(frame.selection)
             RealityView { content in
                 content.camera = .virtual
                 content.add(scene.lens)
@@ -476,6 +623,7 @@ private struct InspectionViewport: View {
                 guard frame.enabled else { return }
                 let samples = scene.exteriorLabelSamples(
                     in: CGRect(origin: .zero, size: geometry.size),
+                    selectedInner: selectedInner,
                     project: { content.project(point: $0, to: .local).map(geometry.workspacePoint) },
                     ray: { point in
                         guard let local = geometry.localPoint(point),
@@ -492,25 +640,9 @@ private struct InspectionViewport: View {
             .position(geometry.renderCenter)
             .allowsHitTesting(false)
 
-            // The viewport is already laid out beside or above every control panel.
-            // The clipped viewport rectangle is the complete placement area.
-            ExteriorLabelOverlay(workspace: CGRect(origin: .zero, size: geometry.size), exclusions: [],
-                                 selectedID: frame.selection?.id, enabled: frame.enabled,
-                                 manifest: scene.manifest, currentRevision: labelUpdates.revision,
-                                 sampleRevision: sampleRevision ?? .max, samples: snapshot?.samples ?? [:])
-
             Color.clear
                 .frame(width: proxy.size.width, height: proxy.size.height)
                 .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 5)
-                    .onChanged { value in
-                        inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
-                                                     translationHeight: Float(value.translation.height))
-                    }
-                    .onEnded { _ in inspection.camera.commitDrag() })
-                .simultaneousGesture(MagnifyGesture()
-                    .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
-                    .onEnded { _ in inspection.camera.commitMagnification() })
                 .gesture(SpatialTapGesture(count: 2).exclusively(before: SpatialTapGesture())
                     .onEnded { gesture in
                         switch gesture {
@@ -526,7 +658,26 @@ private struct InspectionViewport: View {
                             inspection.select(hit, in: scene)
                         }
                     })
+
+            // Panels are outside the viewport. Only the verified inner label handles a tap.
+            ExteriorLabelOverlay(workspace: CGRect(origin: .zero, size: geometry.size), exclusions: [],
+                                 selectedID: frame.selection?.id, enabled: frame.enabled,
+                                 manifest: scene.manifest, currentRevision: labelUpdates.revision,
+                                 sampleRevision: sampleRevision ?? .max, samples: snapshot?.samples ?? [:],
+                                 selectedInnerID: selectedInner?.id, focusRequest: labelFocusRequest) { id in
+                guard frame == labelUpdates.frame, sampleRevision == labelUpdates.revision else { return }
+                openExplanation(id)
+            }
         }
+        .simultaneousGesture(DragGesture(minimumDistance: 5)
+            .onChanged { value in
+                inspection.camera.updateDrag(translationWidth: Float(value.translation.width),
+                                             translationHeight: Float(value.translation.height))
+            }
+            .onEnded { _ in inspection.camera.commitDrag() })
+        .simultaneousGesture(MagnifyGesture()
+            .onChanged { inspection.camera.updateMagnification(Float($0.magnification)) }
+            .onEnded { _ in inspection.camera.commitMagnification() })
         .clipped()
         .onChange(of: labelsEnabled) { _, enabled in
             if !enabled { labelSnapshot = nil }
