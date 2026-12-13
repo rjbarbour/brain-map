@@ -97,6 +97,7 @@ final class RelatedAreaIntegrationTests: XCTestCase {
         let scene = makeScene()
         for side in [RelatedAreaDestination.Side.left, .right] {
             var inspection = try selectedInspection(side, in: scene)
+            if side == .right { inspection.surroundings = 0 }
             let initial = snapshot(inspection)
             let root = try XCTUnwrap(inspection.selectedCard(in: scene))
             XCTAssertEqual(root.content.conceptID, "H")
@@ -128,11 +129,15 @@ final class RelatedAreaIntegrationTests: XCTestCase {
             let hToD = try XCTUnwrap(journey.options.first { $0.evidence.target.id == "D" })
             assertLink(hToD, source: "H", target: "D", side: side)
             XCTAssertTrue(journey.follow("D", inspection: &inspection, scene: scene))
+            let dToH = try XCTUnwrap(journey.options.first { $0.evidence.target.id == "H" })
+            assertLink(dToH, source: "D", target: "H", side: side)
             let dToL = try XCTUnwrap(journey.options.first { $0.evidence.target.id == "L" })
             assertLink(dToL, source: "D", target: "L", side: side)
             XCTAssertTrue(journey.follow("L", inspection: &inspection, scene: scene))
             XCTAssertEqual(journey.card, dToL.card)
             XCTAssertNil(journey.currentFocus)
+            let lToD = try XCTUnwrap(journey.options.first { $0.evidence.target.id == "D" })
+            assertLink(lToD, source: "L", target: "D", side: side)
             XCTAssertTrue(journey.back(inspection: &inspection, scene: scene))
             XCTAssertEqual(journey.card, hToD.card)
             XCTAssertEqual(journey.currentFocus, "L")
@@ -143,7 +148,7 @@ final class RelatedAreaIntegrationTests: XCTestCase {
         }
     }
 
-    func testMissingAndWrongSideDestinationsDoNotChangeJourneyOrNextBack() async throws {
+    func testUnavailableDestinationsDoNotChangeJourneyOrNextBack() async throws {
         let scene = makeScene()
         var inspection = try selectedInspection(.right, in: scene)
         let root = try XCTUnwrap(inspection.selectedCard(in: scene))
@@ -151,7 +156,7 @@ final class RelatedAreaIntegrationTests: XCTestCase {
         XCTAssertTrue(journey.follow("S", inspection: &inspection, scene: scene))
         XCTAssertTrue(journey.follow("H", inspection: &inspection, scene: scene))
         let current = journey.card
-        for unavailable in ["D", "SCN", "unknown", ""] {
+        for unavailable in ["L", "SCN", "unknown", ""] {
             XCTAssertFalse(journey.follow(unavailable, inspection: &inspection, scene: scene), unavailable)
             XCTAssertEqual(journey.card, current)
             XCTAssertTrue(journey.canGoBack)
@@ -197,6 +202,13 @@ final class RelatedAreaIntegrationTests: XCTestCase {
             XCTAssertNil(lcJourney.card.side)
             XCTAssertNil(lcJourney.card.target)
             XCTAssertNil(lcJourney.currentFocus)
+            XCTAssertEqual(snapshot(inspection), initial)
+            let locatorCard = lcJourney.card
+            XCTAssertFalse(inspection.showCardTarget(for: locatorCard, side: nil, in: scene))
+            XCTAssertEqual(snapshot(inspection), initial)
+            XCTAssertTrue(inspection.showCardTarget(for: locatorCard, side: .left, in: scene))
+            XCTAssertEqual(inspection.selection?.id, "LeftROI589")
+            XCTAssertEqual(inspection.returnFromContainingRegion(in: scene), locatorCard)
             XCTAssertEqual(snapshot(inspection), initial)
             XCTAssertTrue(lcJourney.back(inspection: &inspection, scene: scene))
             XCTAssertEqual(lcJourney.currentFocus, "L")
@@ -272,6 +284,9 @@ final class RelatedAreaIntegrationTests: XCTestCase {
     func testDirectLShowRevealsItsRecordAndReturnsExactInspection() async throws {
         let scene = makeScene()
         var inspection = try selectedInspection(.right, in: scene)
+        let context = snapshot(inspection)
+        inspection.setIsolation(true, in: scene)
+        XCTAssertTrue(inspection.isolated)
         let original = snapshot(inspection)
         let locusCard = try XCTUnwrap(AnatomyCardAdapter.reading(conceptID: "L", side: .right))
         XCTAssertEqual(locusCard.content.conceptID, "L")
@@ -283,5 +298,7 @@ final class RelatedAreaIntegrationTests: XCTestCase {
         let returned = try XCTUnwrap(inspection.returnFromContainingRegion(in: scene))
         XCTAssertEqual(returned, locusCard)
         XCTAssertEqual(snapshot(inspection), original)
+        inspection.setIsolation(false, in: scene)
+        XCTAssertEqual(snapshot(inspection), context)
     }
 }
