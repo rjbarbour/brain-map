@@ -13,10 +13,9 @@ struct AtlasBrowser: View {
     private let choose: (AtlasStructureRecord) -> Void
     private let searchText: Binding<String>?
     private let explanation: Binding<AnatomyCardPresentation?>?
-    private let focusShowOnAppear: Binding<Bool>
     private let directExplanation: (AtlasStructureRecord) -> AnatomyCardPresentation?
-    private let availableSides: (AnatomyCardPresentation) -> [AnatomyCardPresentation.Side]
-    private let show: (AnatomyCardPresentation, AnatomyCardPresentation.Side?) -> Void
+    private let cardDestination: (@escaping () -> Void) -> AnyView
+    private let backOneVisit: () -> Bool
 
     @State private var localQuery = ""
     @AccessibilityFocusState private var focusedExplanation: String?
@@ -24,20 +23,18 @@ struct AtlasBrowser: View {
 
     init(manifest: AtlasManifest, selected: AtlasStructureRecord?,
          searchText: Binding<String>? = nil, explanation: Binding<AnatomyCardPresentation?>? = nil,
-         focusShowOnAppear: Binding<Bool> = .constant(false),
          directExplanation: @escaping (AtlasStructureRecord) -> AnatomyCardPresentation? = { _ in nil },
-         availableSides: @escaping (AnatomyCardPresentation) -> [AnatomyCardPresentation.Side] = { _ in [] },
-         show: @escaping (AnatomyCardPresentation, AnatomyCardPresentation.Side?) -> Void = { _, _ in },
+         backOneVisit: @escaping () -> Bool = { false },
+         cardDestination: @escaping (@escaping () -> Void) -> AnyView = { _ in AnyView(EmptyView()) },
          choose: @escaping (AtlasStructureRecord) -> Void) {
         self.manifest = manifest
         self.selected = selected
         self.choose = choose
         self.searchText = searchText
         self.explanation = explanation
-        self.focusShowOnAppear = focusShowOnAppear
         self.directExplanation = directExplanation
-        self.availableSides = availableSides
-        self.show = show
+        self.cardDestination = cardDestination
+        self.backOneVisit = backOneVisit
     }
 
     func isSelected(_ record: AtlasStructureRecord) -> Bool {
@@ -107,13 +104,7 @@ struct AtlasBrowser: View {
                 }
             }
             .navigationDestination(for: Destination.self) { _ in
-                if let card = explanation?.wrappedValue {
-                    let sides = availableSides(card)
-                    AnatomyCardView(presentation: card, canShowContainingRegion: !sides.isEmpty,
-                                    availableSides: sides, focusShowOnAppear: focusShowOnAppear.wrappedValue) {
-                        show(card, $0)
-                    }
-                }
+                cardDestination(closeExplanation)
             }
         }
     }
@@ -122,16 +113,19 @@ struct AtlasBrowser: View {
         Binding(
             get: { explanation?.wrappedValue == nil ? [] : [.explanation] },
             set: { path in
-                guard path.isEmpty, let card = explanation?.wrappedValue else { return }
-                explanation?.wrappedValue = nil
-                focusShowOnAppear.wrappedValue = false
-                if case let .selected(id)? = card.target {
-                    focusedExplanation = id
-                } else {
-                    focusedExplanation = card.content.conceptID
-                }
+                if path.isEmpty && !backOneVisit() { closeExplanation() }
             }
         )
+    }
+
+    private func closeExplanation() {
+        guard let card = explanation?.wrappedValue else { return }
+        explanation?.wrappedValue = nil
+        if case let .selected(id)? = card.target {
+            focusedExplanation = id
+        } else {
+            focusedExplanation = card.content.conceptID
+        }
     }
 
     private func recordButton(_ record: AtlasStructureRecord) -> some View {
