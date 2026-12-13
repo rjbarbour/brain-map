@@ -1,5 +1,23 @@
 /// Resolves bundled explanations without reading or changing the inspection state.
 enum AnatomyCardAdapter {
+    static func isGrouped(conceptID: String) -> Bool {
+        guard let entry = AnatomyContentV1.entries.first(where: { $0.id == conceptID }) else { return false }
+        return entry.parentID != nil && entry.leftRecordID == nil && entry.rightRecordID == nil
+    }
+
+    /// Resolve a reading visit without deriving its side from a scene selection.
+    static func reading(conceptID: String, side: AnatomyCardPresentation.Side?) -> AnatomyCardPresentation? {
+        guard let entry = AnatomyContentV1.entries.first(where: { $0.id == conceptID }) else { return nil }
+        if let side {
+            if let id = side == .left ? entry.leftRecordID : entry.rightRecordID {
+                return selected(recordID: id, isPreview: false)
+            }
+            return grouped(conceptID: conceptID, side: side, isPreview: false)
+        }
+        return AnatomyCardPresentation.make(resolved: resolve(entry), selectedRecordID: nil,
+                                            side: nil, containingRecordID: nil, isPreview: false)
+    }
+
     static func selected(recordID: String, isPreview: Bool) -> AnatomyCardPresentation? {
         guard !isPreview, let selection = AnatomyContentV1.entry(forRecordID: recordID) else {
             return nil

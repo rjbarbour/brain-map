@@ -113,28 +113,44 @@ struct InspectionState {
         return AnatomyCardAdapter.selected(recordID: id, isPreview: false)
     }
 
-    func containingRegion(
+    func cardTarget(
         for card: AnatomyCardPresentation, side: AnatomyCardPresentation.Side?, in scene: AtlasScene
     ) -> AtlasStructureRecord? {
         guard scene.manifest != nil,
-              AnatomyCardAdapter.grouped(conceptID: card.content.conceptID, side: card.side,
-                                         isPreview: false) == card,
+              AnatomyCardAdapter.reading(conceptID: card.content.conceptID, side: card.side) == card,
               card.side == nil || side == nil || card.side == side,
               let side = card.side ?? side,
-              let resolved = AnatomyCardAdapter.grouped(conceptID: card.content.conceptID, side: side,
-                                                        isPreview: false),
-              case let .containingRegionOnly(id, _)? = resolved.target else { return nil }
-        return scene.selectableRecord(id: id)
+              let resolved = AnatomyCardAdapter.reading(conceptID: card.content.conceptID, side: side)
+        else { return nil }
+        let id: String
+        switch resolved.target {
+        case let .selected(recordID), let .containingRegionOnly(recordID, _):
+            id = recordID
+        case nil:
+            return nil
+        }
+        guard let record = scene.selectableRecord(id: id),
+              record.hemisphere.caseInsensitiveCompare(side == .left ? "left" : "right") == .orderedSame
+        else { return nil }
+        return record
     }
 
     @discardableResult
     mutating func showContainingRegion(
         for card: AnatomyCardPresentation, side: AnatomyCardPresentation.Side?, in scene: AtlasScene
     ) -> Bool {
+        guard AnatomyCardAdapter.isGrouped(conceptID: card.content.conceptID) else { return false }
+        return showCardTarget(for: card, side: side, in: scene)
+    }
+
+    @discardableResult
+    mutating func showCardTarget(
+        for card: AnatomyCardPresentation, side: AnatomyCardPresentation.Side?, in scene: AtlasScene
+    ) -> Bool {
         guard containingRegionReturn == nil,
-              let parent = containingRegion(for: card, side: side, in: scene) else { return false }
+              let record = cardTarget(for: card, side: side, in: scene) else { return false }
         containingRegionReturn = ContainingRegionReturn(scene: scene, inspection: self, card: card)
-        select(parent, in: scene, reveal: true)
+        select(record, in: scene, reveal: true)
         surroundings = 0
         return true
     }
@@ -247,16 +263,24 @@ struct ContentView: View {
     private enum CardSource: Equatable {
         case inspector, label
     }
+    private struct ReadingReturn {
+        let host: Sheet
+        let source: CardSource?
+        let searchRoot: AnatomyCardPresentation?
+        let query: String
+        let labelsEnabled: Bool
+        let journey: RelatedAreaJourney
+    }
 
     @State private var inspection = InspectionState()
     @State private var scene: AtlasScene?
     @State private var sheet: Sheet?
     @State private var labelsEnabled = false
-    @State private var selectedExplanation: AnatomyCardPresentation?
     @State private var searchExplanation: AnatomyCardPresentation?
     @State private var searchQuery = ""
-    @State private var returnSearchQuery = ""
-    @State private var returnLabelsEnabled = false
+    @State private var journey: RelatedAreaJourney?
+    @State private var readingReturn: ReadingReturn?
+    @State private var dismissingForReveal = false
     @State private var returnedExplanation = false
     @State private var cardSource: CardSource?
     @State private var restoredFocus: CardSource?
@@ -285,8 +309,9 @@ struct ContentView: View {
             guard scene == nil else { return }
             let result = await AtlasLoader.load()
             guard !Task.isCancelled else { return }
-            selectedExplanation = nil
             searchExplanation = nil
+            journey = nil
+            readingReturn = nil
             scene = inspection.load(result)
         }
         .sheet(item: $sheet, onDismiss: restoreCardSourceFocus) { item in
@@ -297,39 +322,22 @@ struct ContentView: View {
                 if let scene, let manifest = scene.manifest {
                     AtlasBrowser(
                         manifest: manifest, selected: inspection.selection,
-                        searchText: $searchQuery, explanation: $searchExplanation,
-                        focusShowOnAppear: $returnedExplanation,
+                        searchText: $searchQuery, explanation: searchExplanationBinding(in: scene),
                         directExplanation: { record in
                             guard scene.selectableRecord(id: record.id) != nil else { return nil }
                             return AnatomyCardAdapter.selected(recordID: record.id, isPreview: false)
                         },
-                        availableSides: { card in
-                            guard !inspection.canReturnFromContainingRegion else { return [] }
-                            return [AnatomyCardPresentation.Side.left, .right].filter {
-                                inspection.containingRegion(for: card, side: $0, in: scene) != nil
-                            }
-                        },
-                        show: { card, side in
-                            guard self.scene === scene,
-                                  inspection.showContainingRegion(for: card, side: side, in: scene) else { return }
-                            returnSearchQuery = searchQuery
-                            returnLabelsEnabled = labelsEnabled
-                            sheet = nil
+                        cardDestination: { close in
+                            AnyView(readingCard(in: scene, host: .search, close: close))
                         }
                     ) { record in
                         inspection.select(record, in: scene, reveal: true)
                     }
                 }
             case .anatomy:
-                if let scene, let selectedExplanation,
-                   inspection.selectedCard(in: scene) == selectedExplanation {
+                if let scene {
                     NavigationStack {
-                        AnatomyCardView(presentation: selectedExplanation, canShowContainingRegion: false) { _ in }
-                            .toolbar {
-                                ToolbarItem(placement: .cancellationAction) {
-                                    Button("Done") { sheet = nil }
-                                }
-                            }
+                        readingCard(in: scene, host: .anatomy) { sheet = nil }
                     }
                 }
             }
@@ -360,6 +368,7 @@ struct ContentView: View {
                 Button("Search", systemImage: "magnifyingglass") {
                     searchQuery = ""
                     searchExplanation = nil
+                    journey = nil
                     returnedExplanation = false
                     sheet = .search
                 }
@@ -510,12 +519,7 @@ struct ContentView: View {
             .padding(.vertical, 8)
             if inspection.canReturnFromContainingRegion {
                 Button("Return to explanation", systemImage: "arrow.uturn.backward") {
-                    guard let card = inspection.returnFromContainingRegion(in: scene) else { return }
-                    searchQuery = returnSearchQuery
-                    labelsEnabled = returnLabelsEnabled
-                    searchExplanation = card
-                    returnedExplanation = true
-                    sheet = .search
+                    returnToReading(in: scene)
                 }
                 .frame(minHeight: 44)
             }
@@ -530,19 +534,109 @@ struct ContentView: View {
 
     private func openSelectedCard(id: String, in scene: AtlasScene, source: CardSource) {
         guard self.scene === scene, inspection.selection?.id == id,
-              let card = inspection.selectedCard(in: scene) else { return }
-        selectedExplanation = card
+              let card = inspection.selectedCard(in: scene),
+              let started = RelatedAreaJourney(root: card, inspection: inspection, scene: scene) else { return }
+        journey = started
         cardSource = source
         sheet = .anatomy
     }
 
     private func restoreCardSourceFocus() {
-        if let cardSource {
+        if !dismissingForReveal, let cardSource {
             restoredFocus = cardSource
             focusRequest += 1
         }
+        dismissingForReveal = false
         cardSource = nil
-        selectedExplanation = nil
+        journey = nil
+        searchExplanation = nil
+        returnedExplanation = false
+    }
+
+    private func searchExplanationBinding(in scene: AtlasScene) -> Binding<AnatomyCardPresentation?> {
+        Binding(get: { searchExplanation }, set: { card in
+            returnedExplanation = false
+            guard self.scene === scene, let card,
+                  let started = RelatedAreaJourney(root: card, inspection: inspection, scene: scene) else {
+                searchExplanation = nil
+                journey = nil
+                return
+            }
+            searchExplanation = card
+            journey = started
+        })
+    }
+
+    @ViewBuilder
+    private func readingCard(in scene: AtlasScene, host: Sheet, close: @escaping () -> Void) -> some View {
+        if let journey, journey.belongs(to: scene) {
+            let card = journey.card
+            let sides = revealSides(for: journey, in: scene, host: host)
+            AnatomyCardView(
+                presentation: card, canShowContainingRegion: !sides.isEmpty, availableSides: sides,
+                focusShowOnAppear: returnedExplanation, related: journey.options,
+                returnFocus: journey.currentFocus, onFollow: { id in
+                    guard var current = self.journey, self.scene === scene,
+                          current.revision == journey.revision, current.card == card,
+                          current.follow(id, inspection: &inspection, scene: scene) else { return }
+                    returnedExplanation = false
+                    self.journey = current
+                }, onShow: { side in
+                    guard self.journey?.revision == journey.revision, self.journey?.card == card else { return }
+                    showReadingTarget(journey, side: side, in: scene, host: host)
+                }
+            )
+            .id(journey.revision)
+            .navigationBarBackButtonHidden()
+            .interactiveDismissDisabled(journey.canGoBack)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(journey.canGoBack || host == .search ? "Back" : "Done") {
+                        guard var current = self.journey, self.scene === scene else { return }
+                        if current.back(inspection: &inspection, scene: scene) {
+                            returnedExplanation = false
+                            self.journey = current
+                        } else {
+                            close()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func revealSides(for journey: RelatedAreaJourney, in scene: AtlasScene, host: Sheet)
+        -> [AnatomyCardPresentation.Side] {
+        guard !inspection.canReturnFromContainingRegion,
+              host == .search || journey.canGoBack else { return [] }
+        return [AnatomyCardPresentation.Side.left, .right].filter {
+            inspection.cardTarget(for: journey.card, side: $0, in: scene) != nil
+        }
+    }
+
+    private func showReadingTarget(
+        _ journey: RelatedAreaJourney, side: AnatomyCardPresentation.Side?, in scene: AtlasScene, host: Sheet
+    ) {
+        guard self.scene === scene, journey.belongs(to: scene),
+              inspection.showCardTarget(for: journey.card, side: side, in: scene) else { return }
+        readingReturn = ReadingReturn(host: host, source: cardSource, searchRoot: searchExplanation,
+                                      query: searchQuery, labelsEnabled: labelsEnabled, journey: journey)
+        dismissingForReveal = true
+        sheet = nil
+    }
+
+    private func returnToReading(in scene: AtlasScene) {
+        guard let saved = readingReturn else { return }
+        readingReturn = nil
+        guard inspection.returnFromContainingRegion(in: scene) == saved.journey.card,
+              saved.journey.belongs(to: scene) else { return }
+        journey = saved.journey
+        cardSource = saved.source
+        searchExplanation = saved.searchRoot
+        searchQuery = saved.query
+        labelsEnabled = saved.labelsEnabled
+        returnedExplanation = true
+        sheet = saved.host
     }
 
     private var sliceStatus: String {
