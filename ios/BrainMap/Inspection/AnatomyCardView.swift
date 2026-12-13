@@ -10,11 +10,14 @@ struct AnatomyCardView: View {
     private let related: [RelatedAreaJourney.Option]
     private let returnFocus: String?
     private let onFollow: (String) -> Void
+    private let onNetwork: (() -> Void)?
+    private let focusNetworkOnAppear: Bool
 
     @State private var isChoosingSide = false
     @AccessibilityFocusState private var headingIsFocused: Bool
     @AccessibilityFocusState private var showIsFocused: Bool
     @AccessibilityFocusState private var focusedLink: String?
+    @AccessibilityFocusState private var networkIsFocused: Bool
 
     init(
         presentation: AnatomyCardPresentation,
@@ -24,6 +27,8 @@ struct AnatomyCardView: View {
         related: [RelatedAreaJourney.Option] = [],
         returnFocus: String? = nil,
         onFollow: @escaping (String) -> Void = { _ in },
+        onNetwork: (() -> Void)? = nil,
+        focusNetworkOnAppear: Bool = false,
         onShow: @escaping (AnatomyCardPresentation.Side?) -> Void
     ) {
         self.presentation = presentation
@@ -33,6 +38,8 @@ struct AnatomyCardView: View {
         self.related = related
         self.returnFocus = returnFocus
         self.onFollow = onFollow
+        self.onNetwork = onNetwork
+        self.focusNetworkOnAppear = focusNetworkOnAppear
         self.onShow = onShow
     }
 
@@ -40,7 +47,9 @@ struct AnatomyCardView: View {
         ScrollViewReader { scroll in
             cardBody
                 .onAppear {
-                    if focusShowOnAppear, canShowContainingRegion {
+                    if focusNetworkOnAppear, onNetwork != nil {
+                        networkIsFocused = true
+                    } else if focusShowOnAppear, canShowContainingRegion {
                         showIsFocused = true
                     } else if let returnFocus, related.contains(where: { $0.card.content.conceptID == returnFocus }) {
                         scroll.scrollTo(returnFocus, anchor: .center)
@@ -100,6 +109,14 @@ struct AnatomyCardView: View {
                         : "Shows this structure in the chosen hemisphere.")
                     .accessibilityFocused($showIsFocused)
                     .disabled(presentation.side == nil && availableSides.isEmpty)
+                }
+
+                if let onNetwork, NetworkPresentation.circadian.node(id: presentation.content.conceptID) != nil {
+                    Button("Explore \(NetworkPresentation.circadian.title)", systemImage: "point.3.connected.trianglepath.dotted",
+                           action: onNetwork)
+                        .font(.body.weight(.semibold))
+                        .frame(minHeight: 44, alignment: .leading)
+                        .accessibilityFocused($networkIsFocused)
                 }
 
                 Group {
