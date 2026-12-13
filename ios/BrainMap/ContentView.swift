@@ -190,7 +190,7 @@ struct InspectionState {
         surroundings = 1
     }
 
-    private mutating func closePanel() {
+    mutating func closePanel() {
         sliceEntry.dismiss()
         sliceSession = nil
         panel = nil
@@ -255,9 +255,114 @@ struct InspectionState {
     }
 }
 
+/// One network visit. Reading does not write to the saved or live inspection.
+@MainActor
+struct NetworkVisit {
+    let presentation: NetworkPresentation
+    private let snapshot: InspectionState
+    private weak var scene: AtlasScene?
+    private(set) var conceptID: String
+    private(set) var side: AnatomyCardPresentation.Side?
+    private(set) var currentEvidence: CircadianEvidenceV1.Record?
+    var surroundings: Float = 0.2
+
+    var originalPanel: InspectionState.Panel? { snapshot.panel }
+    var originallySelected: Bool { snapshot.selection != nil }
+
+    init?(presentation: NetworkPresentation = .circadian, conceptID: String,
+          side: AnatomyCardPresentation.Side?, inspection: InspectionState, scene: AtlasScene) {
+        guard scene.manifest != nil, presentation.node(id: conceptID) != nil else { return nil }
+        self.presentation = presentation
+        self.snapshot = inspection
+        self.scene = scene
+        self.conceptID = conceptID
+        self.side = side
+    }
+
+    var participantIDs: Set<String> {
+        Set(presentation.nodes.flatMap { node in
+            [node.recordID(for: .left), node.recordID(for: .right)].compactMap { $0 }
+        })
+    }
+
+    var visibility: AtlasNetworkVisibility {
+        AtlasNetworkVisibility(participantIDs: participantIDs, surroundings: surroundings)
+    }
+
+    func belongs(to scene: AtlasScene) -> Bool { self.scene === scene }
+
+    @discardableResult
+    mutating func select(_ id: String) -> Bool {
+        guard scene != nil, presentation.node(id: id) != nil else { return false }
+        conceptID = id
+        currentEvidence = nil
+        return true
+    }
+
+    @discardableResult
+    mutating func step(forward: Bool) -> Bool {
+        guard scene != nil, let step = presentation.step(from: conceptID, forward: forward) else { return false }
+        conceptID = step.destination
+        currentEvidence = step.relationship
+        return true
+    }
+
+    @discardableResult
+    mutating func tap(_ record: AtlasStructureRecord, in scene: AtlasScene) -> Bool {
+        guard belongs(to: scene), let current = scene.selectableRecord(id: record.id),
+              scene.effectiveOpacity(for: current) > 0,
+              let id = presentation.conceptID(for: current.id),
+              let node = presentation.node(id: id) else { return false }
+        if node.recordID(for: .left) == current.id, current.hemisphere.lowercased() == "left" {
+            side = .left
+        } else if node.recordID(for: .right) == current.id, current.hemisphere.lowercased() == "right" {
+            side = .right
+        } else {
+            return false
+        }
+        return select(id)
+    }
+
+    func availableSides(inspection: InspectionState, in scene: AtlasScene) -> [AnatomyCardPresentation.Side] {
+        guard belongs(to: scene) else { return [] }
+        return [AnatomyCardPresentation.Side.left, .right].filter {
+            target(side: $0, inspection: inspection, in: scene) != nil
+        }
+    }
+
+    private func target(
+        side: AnatomyCardPresentation.Side, inspection: InspectionState, in scene: AtlasScene
+    ) -> AtlasStructureRecord? {
+        guard self.side == nil || self.side == side,
+              let expected = presentation.node(id: conceptID)?.recordID(for: side),
+              let card = AnatomyCardAdapter.reading(conceptID: conceptID, side: self.side),
+              let target = inspection.cardTarget(for: card, side: side, in: scene),
+              target.id == expected else { return nil }
+        return target
+    }
+
+    @discardableResult
+    mutating func show(side: AnatomyCardPresentation.Side?, inspection: inout InspectionState,
+                       in scene: AtlasScene) -> Bool {
+        guard belongs(to: scene), let requested = side ?? self.side,
+              let target = target(side: requested, inspection: inspection, in: scene) else { return false }
+        inspection.select(target, in: scene, reveal: true)
+        self.side = requested
+        return true
+    }
+
+    @discardableResult
+    mutating func restore(inspection: inout InspectionState, in scene: AtlasScene) -> Bool {
+        guard belongs(to: scene) else { return false }
+        inspection = snapshot
+        self.scene = nil
+        return true
+    }
+}
+
 struct ContentView: View {
     private enum Sheet: String, Identifiable {
-        case search, info, anatomy
+        case search, info, anatomy, networks
         var id: Self { self }
     }
     private enum CardSource: Equatable {
@@ -270,6 +375,10 @@ struct ContentView: View {
         let query: String
         let labelsEnabled: Bool
         let journey: RelatedAreaJourney
+    }
+    private enum NetworkOrigin {
+        case list
+        case card(ReadingReturn)
     }
 
     @State private var inspection = InspectionState()
@@ -285,6 +394,12 @@ struct ContentView: View {
     @State private var cardSource: CardSource?
     @State private var restoredFocus: CardSource?
     @State private var focusRequest = 0
+    @State private var networkVisit: NetworkVisit?
+    @State private var networkOrigin: NetworkOrigin?
+    @State private var labelsBeforeNetwork = false
+    @State private var returnedFromNetwork = false
+    @AccessibilityFocusState private var networkListFocused: Bool
+    @AccessibilityFocusState private var networksButtonFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -312,6 +427,8 @@ struct ContentView: View {
             searchExplanation = nil
             journey = nil
             readingReturn = nil
+            networkVisit = nil
+            networkOrigin = nil
             scene = inspection.load(result)
         }
         .sheet(item: $sheet, onDismiss: restoreCardSourceFocus) { item in
@@ -341,6 +458,8 @@ struct ContentView: View {
                         readingCard(in: scene, host: .anatomy) { sheet = nil }
                     }
                 }
+            case .networks:
+                if let scene, scene.manifest != nil { networkList(in: scene) }
             }
         }
     }
@@ -365,7 +484,13 @@ struct ContentView: View {
             .lineLimit(1)
             .minimumScaleFactor(0.65)
             Spacer(minLength: 0)
-            if availability.search {
+            if networkVisit != nil, let scene {
+                Button("Back from network", systemImage: "chevron.backward") { leaveNetwork(in: scene) }
+            } else if availability.search {
+                Button("Networks", systemImage: "point.3.connected.trianglepath.dotted") {
+                    sheet = .networks
+                }
+                .accessibilityFocused($networksButtonFocused)
                 Button("Search", systemImage: "magnifyingglass") {
                     searchQuery = ""
                     searchExplanation = nil
@@ -392,12 +517,18 @@ struct ContentView: View {
             let wide = ViewportGeometry.isWide(proxy.size)
             let layout = wide ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
             layout {
-                InspectionViewport(scene: scene, inspection: $inspection, labelsEnabled: labelsEnabled,
-                                   labelFocusRequest: restoredFocus == .label ? focusRequest : 0) { id in
+                InspectionViewport(scene: scene, inspection: $inspection,
+                                   labelsEnabled: labelsEnabled && networkVisit == nil,
+                                   labelFocusRequest: restoredFocus == .label ? focusRequest : 0,
+                                   networkVisit: networkVisit, onNetworkTap: { record in
+                    updateNetwork(in: scene) { $0.tap(record, in: scene) }
+                }) { id in
                     openSelectedCard(id: id, in: scene, source: .label)
                 }
                     .id(ObjectIdentifier(scene))
-                if inspection.panel != nil || inspection.selection != nil {
+                if let visit = networkVisit, inspection.panel == nil {
+                    networkViewportReservation(visit, in: scene, wide: wide, size: proxy.size)
+                } else if inspection.panel != nil || inspection.selection != nil {
                     drawer(scene, wide: wide, size: proxy.size)
                 } else if !wide && scene.canClip {
                     Text(scene.manifest == nil
@@ -409,6 +540,146 @@ struct ContentView: View {
                         .padding(.horizontal)
                 }
             }
+            .overlay(alignment: wide ? .trailing : .bottom) {
+                if let visit = networkVisit, inspection.panel == nil {
+                    networkPanel(visit, in: scene, wide: wide, size: proxy.size)
+                }
+            }
+        }
+    }
+
+    /// Keep the entry viewport dimensions while the network panel overlays it.
+    @ViewBuilder
+    private func networkViewportReservation(_ visit: NetworkVisit, in scene: AtlasScene, wide: Bool,
+                                            size: CGSize) -> some View {
+        if visit.originalPanel != nil || visit.originallySelected {
+            if wide {
+                Color.clear.frame(width: ViewportGeometry.sideWidth(in: size) + ViewportGeometry.drawerInset * 2)
+            } else {
+                let preferred: CGFloat = switch visit.originalPanel {
+                case .layers: 440
+                case .slice: 320
+                case nil: 220
+                }
+                Color.clear.frame(height: min(preferred, size.height * 0.5))
+            }
+        } else if !wide && scene.canClip {
+            Text("Tap to identify · Drag to rotate · Pinch to zoom")
+                .font(.footnote)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal)
+                .hidden()
+                .accessibilityHidden(true)
+        }
+    }
+
+    private func networkList(in scene: AtlasScene) -> some View {
+        NavigationStack {
+            List {
+                Button(NetworkPresentation.circadian.title) {
+                    enterNetwork(in: scene, conceptID: "S", side: nil, origin: .list)
+                }
+                .accessibilityFocused($networkListFocused)
+            }
+            .navigationTitle("Networks")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") {
+                        sheet = nil
+                    }
+                }
+            }
+            .onAppear { networkListFocused = true }
+            .onDisappear {
+                if networkVisit == nil { networksButtonFocused = true }
+            }
+        }
+    }
+
+    private func networkPanel(_ visit: NetworkVisit, in scene: AtlasScene, wide: Bool, size: CGSize) -> some View {
+        ScrollView {
+            NetworkView(
+                presentation: visit.presentation, conceptID: visit.conceptID, side: visit.side,
+                currentEvidence: visit.currentEvidence,
+                availability: networkAvailability(visit, in: scene),
+                availableSides: visit.availableSides(inspection: inspection, in: scene),
+                surroundings: Binding(
+                    get: { networkVisit?.surroundings ?? 0.2 },
+                    set: { value in updateNetwork(in: scene) { $0.surroundings = value } }
+                ),
+                onSelect: { id in updateNetwork(in: scene) { $0.select(id) } },
+                onStep: { forward in updateNetwork(in: scene) { $0.step(forward: forward) } },
+                onShow: { side in
+                    guard var current = networkVisit, self.scene === scene,
+                          current.conceptID == visit.conceptID, current.side == visit.side,
+                          current.show(side: side, inspection: &inspection, in: scene) else { return }
+                    networkVisit = current
+                }
+            )
+            .padding(16)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .frame(maxWidth: 420)
+        .frame(width: wide ? ViewportGeometry.sideWidth(in: size) : nil,
+               height: wide ? nil : min(360, size.height * 0.55))
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 24))
+        .padding(.horizontal, ViewportGeometry.drawerInset)
+    }
+
+    private func networkAvailability(_ visit: NetworkVisit, in scene: AtlasScene) -> String {
+        let node = visit.presentation.node(id: visit.conceptID)
+        func status(_ side: AnatomyCardPresentation.Side) -> String {
+            guard let id = node?.recordID(for: side) else { return "No mesh in this atlas" }
+            switch scene.networkAvailability(for: id, layers: inspection.layers, clip: inspection.clip) {
+            case .missing: return "No mesh in this atlas"
+            case .hidden: return "Hidden by Layers"
+            case .clipped: return "Removed by the current cut"
+            case .visible: return "Available in the atlas"
+            }
+        }
+        if let side = visit.side { return status(side) }
+        return "Left: \(status(.left)). Right: \(status(.right))."
+    }
+
+    private func enterNetwork(
+        in scene: AtlasScene, conceptID: String, side: AnatomyCardPresentation.Side?, origin: NetworkOrigin
+    ) {
+        guard self.scene === scene, networkVisit == nil,
+              let visit = NetworkVisit(conceptID: conceptID, side: side, inspection: inspection, scene: scene)
+        else { return }
+        networkOrigin = origin
+        labelsBeforeNetwork = labelsEnabled
+        networkVisit = visit
+        inspection.closePanel()
+        dismissingForReveal = true
+        sheet = nil
+    }
+
+    private func updateNetwork(in scene: AtlasScene, _ update: (inout NetworkVisit) -> Void) {
+        guard var visit = networkVisit, self.scene === scene, visit.belongs(to: scene) else { return }
+        update(&visit)
+        networkVisit = visit
+    }
+
+    private func leaveNetwork(in scene: AtlasScene) {
+        guard var visit = networkVisit else { return }
+        let origin = networkOrigin
+        networkVisit = nil
+        networkOrigin = nil
+        guard self.scene === scene, visit.restore(inspection: &inspection, in: scene) else { return }
+        labelsEnabled = labelsBeforeNetwork
+        switch origin {
+        case .list:
+            sheet = .networks
+        case let .card(saved) where saved.journey.belongs(to: scene):
+            journey = saved.journey
+            cardSource = saved.source
+            searchExplanation = saved.searchRoot
+            searchQuery = saved.query
+            returnedFromNetwork = true
+            sheet = saved.host
+        default:
+            networksButtonFocused = true
         }
     }
 
@@ -474,7 +745,7 @@ struct ContentView: View {
                             inspection.camera.apply(preset)
                         }
                     }
-                    if scene.manifest != nil {
+                    if scene.manifest != nil, networkVisit == nil {
                         Toggle("Labels", isOn: $labelsEnabled)
                     }
                 } label: {
@@ -518,7 +789,7 @@ struct ContentView: View {
             .frame(maxWidth: 480)
             .glassEffect(in: .rect(cornerRadius: 28))
             .padding(.vertical, 8)
-            if inspection.canReturnFromContainingRegion {
+            if inspection.canReturnFromContainingRegion, networkVisit == nil {
                 Button("Return to explanation", systemImage: "arrow.uturn.backward") {
                     returnToReading(in: scene)
                 }
@@ -552,6 +823,7 @@ struct ContentView: View {
         journey = nil
         searchExplanation = nil
         returnedExplanation = false
+        returnedFromNetwork = false
     }
 
     private func searchExplanationBinding(in scene: AtlasScene) -> Binding<AnatomyCardPresentation?> {
@@ -582,8 +854,14 @@ struct ContentView: View {
                           current.revision == journey.revision, current.card == card,
                           current.follow(id, inspection: &inspection, scene: scene) else { return }
                     returnedExplanation = false
+                    returnedFromNetwork = false
                     self.journey = current
-                }, onShow: { side in
+                }, onNetwork: {
+                    guard self.journey?.revision == journey.revision, self.journey?.card == card else { return }
+                    let saved = ReadingReturn(host: host, source: cardSource, searchRoot: searchExplanation,
+                                              query: searchQuery, labelsEnabled: labelsEnabled, journey: journey)
+                    enterNetwork(in: scene, conceptID: card.content.conceptID, side: card.side, origin: .card(saved))
+                }, focusNetworkOnAppear: returnedFromNetwork, onShow: { side in
                     guard self.journey?.revision == journey.revision, self.journey?.card == card else { return }
                     showReadingTarget(journey, side: side, in: scene, host: host)
                 }
@@ -605,6 +883,7 @@ struct ContentView: View {
         guard var current = journey, self.scene === scene,
               current.back(inspection: &inspection, scene: scene) else { return false }
         returnedExplanation = false
+        returnedFromNetwork = false
         journey = current
         return true
     }
@@ -666,6 +945,8 @@ private struct InspectionViewport: View {
     @Binding var inspection: InspectionState
     let labelsEnabled: Bool
     let labelFocusRequest: Int
+    let networkVisit: NetworkVisit?
+    let onNetworkTap: (AtlasStructureRecord) -> Void
     let openExplanation: (String) -> Void
     @State private var projection: RealityViewCameraContent?
     @State private var labelSnapshot: LabelSnapshot?
@@ -694,6 +975,15 @@ private struct InspectionViewport: View {
         var revision: UInt64 = 0
     }
 
+    private var displayedSelection: AtlasStructureRecord? {
+        guard let networkVisit else { return inspection.selection }
+        guard networkVisit.belongs(to: scene), let side = networkVisit.side,
+              let id = networkVisit.presentation.node(id: networkVisit.conceptID)?.recordID(for: side),
+              scene.networkAvailability(for: id, layers: inspection.layers, clip: inspection.clip) == .visible
+        else { return nil }
+        return scene.selectableRecord(id: id)
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let geometry = ViewportGeometry(size: proxy.size, position: inspection.position)
@@ -712,8 +1002,8 @@ private struct InspectionViewport: View {
                 projection = content
             } update: { content in
                 scene.update(camera: inspection.camera, clip: inspection.clip, layers: inspection.layers,
-                             selected: inspection.selection, viewport: proxy.size,
-                             surroundings: inspection.surroundings)
+                             selected: displayedSelection, viewport: proxy.size,
+                             surroundings: inspection.surroundings, network: networkVisit?.visibility)
                 guard labelUpdates.frame != frame else { return }
                 labelUpdates.frame = frame
                 labelUpdates.revision &+= 1
@@ -749,11 +1039,15 @@ private struct InspectionViewport: View {
                         case .second(let event):
                             guard let point = geometry.localPoint(event.location),
                                   let ray = projection?.ray(through: point, in: .local, to: .scene) else {
-                                inspection.clearSelection()
+                                if networkVisit == nil { inspection.clearSelection() }
                                 return
                             }
                             let hit = scene.pick(origin: ray.origin, direction: ray.direction)
-                            inspection.select(hit, in: scene)
+                            if networkVisit != nil {
+                                if let hit { onNetworkTap(hit) }
+                            } else {
+                                inspection.select(hit, in: scene)
+                            }
                         }
                     })
 

@@ -34,16 +34,30 @@ struct AtlasLayers: Equatable {
     }
 }
 
+struct AtlasNetworkVisibility: Equatable {
+    let participantIDs: Set<String>
+    let surroundings: Float
+}
+
+enum NetworkRecordAvailability: Equatable {
+    case missing, hidden, clipped, visible
+}
+
 /// Always start with the current layer settings, never the previous slider output.
 private struct AtlasVisibility: Equatable {
     let layers: AtlasLayers
     let selectedID: String?
     let surroundings: Float?
     let isolatedID: String?
+    let network: AtlasNetworkVisibility?
 
     func opacity(for record: AtlasStructureRecord) -> Float {
         let base = layers.opacity[record.tier] ?? 1
         guard base > 0 else { return 0 }
+        if let network {
+            return network.participantIDs.contains(record.id) ? base
+                : base * min(1, max(0, network.surroundings))
+        }
         if let isolatedID { return record.id == isolatedID ? 1 : 0 }
         guard let selectedID, let surroundings else { return base }
         return record.id == selectedID ? 1 : base * surroundings
@@ -63,6 +77,7 @@ final class AtlasScene {
     private var displayedClip: ClipPlaneState
     private var visibility: AtlasVisibility?
     private var opacityByID: [String: Float] = [:]
+    private var networkClipCache: (uniform: SIMD4<Float>, retained: [String: Bool])?
     private lazy var referenceVertices: [SIMD3<Float>] = {
         // Both the atlas and procedural preview use static geometry. Cache the
         // entire uncut shape in root space, independent of visibility and zoom.
@@ -122,6 +137,68 @@ final class AtlasScene {
         opacityByID[record.id] ?? 0
     }
 
+    func networkAvailability(for id: String, layers: AtlasLayers, clip: ClipPlaneState) -> NetworkRecordAvailability {
+        guard let record = selectableRecord(id: id),
+              let mesh = nodes[record.entityName]?.components[ModelComponent.self]?.mesh else { return .missing }
+        guard (effectiveLayers(layers).opacity[record.tier] ?? 1) > 0 else { return .hidden }
+        guard canClip, clip.hasActiveClip else { return .visible }
+        let uniform = clip.shaderUniform
+        if networkClipCache?.uniform != uniform { networkClipCache = (uniform, [:]) }
+        if let retained = networkClipCache?.retained[id] { return retained ? .visible : .clipped }
+        let retained = Self.hasRetainedSurface(mesh, uniform: uniform)
+        networkClipCache?.retained[id] = retained
+        return retained ? .visible : .clipped
+    }
+
+    private func effectiveLayers(_ layers: AtlasLayers) -> AtlasLayers {
+        // Surface-only atlases ignore the bulk shortcut, but still allow explicit edits.
+        if layers.hiddenByExteriorToggle && manifest?.hasInterior == false { return AtlasLayers() }
+        return layers
+    }
+
+    private static func hasRetainedSurface(_ mesh: MeshResource, uniform: SIMD4<Float>) -> Bool {
+        let modes = Int(uniform.w)
+        let bounds = mesh.bounds
+        var intersectsCut = false
+        for axis in 0..<3 {
+            switch (modes >> (axis * 2)) & 3 {
+            case 1:
+                if bounds.min[axis] > uniform[axis] { return false }
+                intersectsCut = intersectsCut || bounds.max[axis] > uniform[axis]
+            case 2:
+                if bounds.max[axis] < uniform[axis] { return false }
+                intersectsCut = intersectsCut || bounds.min[axis] < uniform[axis]
+            default:
+                break
+            }
+        }
+        guard intersectsCut else { return true }
+        var retained = false
+        func visit(_ a: SIMD3<Float>, _ b: SIMD3<Float>, _ c: SIMD3<Float>) {
+            guard !retained else { return }
+            let polygon = ExteriorLabelSampling.retainedPolygon([a, b, c], clip: uniform)
+            guard polygon.count >= 3 else { return }
+            for i in 1..<(polygon.count - 1) {
+                if simd_length_squared(simd_cross(polygon[i] - polygon[0], polygon[i + 1] - polygon[0])) > 0 {
+                    retained = true
+                    return
+                }
+            }
+        }
+        for model in mesh.contents.models {
+            for part in model.parts {
+                if let indices = part.triangleIndices {
+                    let vertices = part.positions.elements
+                    indices.forEach { a, b, c in visit(vertices[Int(a)], vertices[Int(b)], vertices[Int(c)]) }
+                } else {
+                    part.positions.forEach(visit)
+                }
+                if retained { return true }
+            }
+        }
+        return false
+    }
+
     func selectableRecord(id: String) -> AtlasStructureRecord? {
         guard let record = manifest?.structures.first(where: { $0.id == id }),
               nodes[record.entityName] != nil else { return nil }
@@ -179,12 +256,13 @@ final class AtlasScene {
 
     func update(camera: BrainCameraState, clip: ClipPlaneState, layers: AtlasLayers,
                 selected: AtlasStructureRecord? = nil, isolated: Bool = false, viewport: CGSize = .zero,
-                surroundings: Float? = nil) {
+                surroundings: Float? = nil, network: AtlasNetworkVisibility? = nil) {
         if highlight?.id != selected?.id {
             setHighlight(selected?.id)
         }
 
-        let framing = isolated && surroundings == nil ? highlight.flatMap { fit($0.node, camera: camera) } : nil
+        let framing = isolated && surroundings == nil && network == nil
+            ? highlight.flatMap { fit($0.node, camera: camera) } : nil
         root.orientation = camera.rotation
         root.scale = .init(repeating: framing?.scale ?? camera.effectiveScale)
         root.position = framing?.translation ?? .zero
@@ -195,14 +273,12 @@ final class AtlasScene {
         }
 
         guard let manifest else { return }
-        // A surface-only atlas ignores the bulk hide shortcut, but still supports
-        // explicit per-tier edits.
-        let ignoreToggle = layers.hiddenByExteriorToggle && !manifest.hasInterior
         let next = AtlasVisibility(
-            layers: ignoreToggle ? AtlasLayers() : layers,
+            layers: effectiveLayers(layers),
             selectedID: highlight?.id,
             surroundings: surroundings.map { min(1, max(0, $0)) },
-            isolatedID: framing == nil ? nil : highlight?.id
+            isolatedID: framing == nil ? nil : highlight?.id,
+            network: network
         )
         guard visibility != next else { return }
         visibility = next
